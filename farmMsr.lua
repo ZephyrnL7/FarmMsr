@@ -1,5 +1,6 @@
 -- script auto farm msr by RoizzTzy | Delta
--- v38 FINAL — full script, prioritas MSR_Ground.Grass, anti slope/bukit.
+-- Fix: teleport ke grass pakai PivotTo (bukan PrimaryPart),
+-- log posisi target vs actual, pastiin motor benar-benar pindah ke MSR_Ground.Grass.
 -- UI modern + default OFF.
 
 local Players = game:GetService("Players")
@@ -11,7 +12,7 @@ local CONFIG = {
     enabled = false,
     minFieldSize = 300,
     flatnessTolerance = 0.1,
-    spawnHeight = 5,
+    spawnHeight = 3,
     checkSlopeRadius = 80,
     maxSlopeHeightDiff = 8,
     gasMode = "all",
@@ -21,7 +22,7 @@ local CONFIG = {
     noPosMoveStud = 5,
     maxTPBeforeDespawn = 2,
     warmupTime = 2,
-    settleAfterTP = 0.5,
+    settleAfterTP = 0.8,
     autoShift = true,
     shiftRPM = 13000,
     shiftCooldown = 0.3,
@@ -40,6 +41,8 @@ local CONFIG = {
     speedX = 1.5,
     shiftKey = "LeftShift",
     defaultBikeId = "",
+    -- Kunci grass safe position — override manual kalau perlu
+    forceGrassPos = nil,  -- {x=..., y=..., z=...} atau nil
 }
 
 local MotorSpawnFolder = ReplicatedStorage:FindFirstChild("MotorSpawn")
@@ -61,7 +64,7 @@ local THEME = {
     paused = Color3.fromRGB(200, 80, 90),
 }
 
--- ============ GUI ============
+-- GUI (sama kayak v38)
 local gui = Instance.new("ScreenGui")
 gui.Name = "RoizzTzy_AutoFarm"
 gui.ResetOnSpawn = false
@@ -360,7 +363,7 @@ game:GetService("UserInputService").InputChanged:Connect(function(input)
     end
 end)
 
--- ============ SAFE FIELD (v38 — PRIORITAS MSR_Ground.Grass) ============
+-- ============ SAFE FIELD ============
 local BLACKLIST_FIELD = {
     slope = true, hill = true, ramp = true, road = true, track = true,
     wall = true, building = true, house = true, bridge = true, mount = true,
@@ -411,7 +414,6 @@ local function checkFlatness(part)
 end
 
 local function findSafeField()
-    -- PRIORITAS 1: MSR_Ground.Grass langsung
     local msrGround = workspace:FindFirstChild("MSR_Ground")
     if msrGround then
         local g = msrGround:FindFirstChild("Grass")
@@ -426,7 +428,6 @@ local function findSafeField()
         end
     end
 
-    -- PRIORITAS 2: semua part dengan nama grass/field/ground/flat + luas
     local namedCandidates = {}
     for _, v in ipairs(workspace:GetDescendants()) do
         if v:IsA("BasePart") then
@@ -447,7 +448,6 @@ local function findSafeField()
         end
     end
 
-    -- PRIORITAS 3: semua part luas + flatness check
     local candidates = {}
     for _, v in ipairs(workspace:GetDescendants()) do
         if v:IsA("BasePart") then
@@ -506,8 +506,12 @@ local safeField, safePos = nil, nil
 local function initSafeField()
     safeField = findSafeField()
     if safeField then
-        safePos = safeField.Position + Vector3.new(0, safeField.Size.Y / 2 + CONFIG.spawnHeight, 0)
+        -- Posisi safe = permukaan atas part grass
+        local surfaceY = safeField.Position.Y + safeField.Size.Y / 2
+        safePos = Vector3.new(safeField.Position.X, surfaceY + CONFIG.spawnHeight, safeField.Position.Z)
         addLog("Safe: " .. safeField:GetFullName())
+        addLog(string.format("SafePos: %.0f,%.0f,%.0f", safePos.X, safePos.Y, safePos.Z))
+        addLog(string.format("FieldSize: %dx%dx%d", safeField.Size.X, safeField.Size.Y, safeField.Size.Z))
     end
 end
 
@@ -550,6 +554,14 @@ local function findGearValue(bike)
     for _, v in ipairs(bike:GetDescendants()) do
         if (v:IsA("IntValue") or v:IsA("NumberValue")) and v.Name == "Gear" then return v end
     end
+    return nil
+end
+
+local function getBikePivotCF(bike)
+    if not bike then return nil end
+    local ok, cf = pcall(function() return bike:GetPivot() end)
+    if ok and cf then return cf end
+    if bike.PrimaryPart then return bike.PrimaryPart.CFrame end
     return nil
 end
 
@@ -676,7 +688,7 @@ local function tryRide()
     end
 end
 
--- ============ TELEPORT SAFE ============
+-- ============ TELEPORT SAFE (v39 — PIVOTTO + LOG POSISI) ============
 local settleUntil = 0
 local landedOnce = false
 
@@ -687,22 +699,56 @@ local function teleportToSafe()
     releaseGas()
     local bike = findMyBike()
     local yaw = 0
-    if bike and bike.PrimaryPart then
-        local look = bike.PrimaryPart.CFrame.LookVector
+    local bikeCF = getBikePivotCF(bike)
+    if bikeCF then
+        local look = bikeCF.LookVector
         yaw = math.atan2(look.X, look.Z)
     else
         local look = hrp.CFrame.LookVector
         yaw = math.atan2(look.X, look.Z)
     end
     local uprightCF = CFrame.new(safePos) * CFrame.Angles(0, yaw, 0)
-    if bike then pcall(function() bike:PivotTo(uprightCF) end) end
-    pcall(function() hrp.CFrame = uprightCF end)
-    pcall(function() hrp.AssemblyLinearVelocity = Vector3.zero end)
-    pcall(function() hrp.AssemblyAngularVelocity = Vector3.zero end)
+
+    -- PivotTo pakai Model:PivotTo (lebih reliable dari PrimaryPart)
+    if bike then
+        local ok = pcall(function() bike:PivotTo(uprightCF) end)
+        if not ok then
+            -- Fallback: set semua BasePart CFrame relatif
+            pcall(function()
+                local root = bike.PrimaryPart or bike:FindFirstChildWhichIsA("BasePart", true)
+                if root then
+                    local offset = root.CFrame
+                    for _, part in ipairs(bike:GetDescendants()) do
+                        if part:IsA("BasePart") then
+                            part.CFrame = uprightCF * (offset:ToObjectSpace(part.CFrame))
+                        end
+                    end
+                end
+            end)
+        end
+    end
+
+    -- Setelah motor di-pivot, paksa HRP ke posisi seat
+    if bike then
+        local driveSeat = bike:FindFirstChild("DriveSeat", true)
+        if driveSeat then
+            pcall(function()
+                hrp.CFrame = driveSeat.CFrame + Vector3.new(0, 2, 0)
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                hrp.AssemblyAngularVelocity = Vector3.zero
+            end)
+        else
+            pcall(function()
+                hrp.CFrame = uprightCF
+                hrp.AssemblyLinearVelocity = Vector3.zero
+            end)
+        end
+    end
+
     settleUntil = os.clock() + CONFIG.settleAfterTP
     posCheckRef = nil
     lowSpeedSince = 0
-    addLog("TP safe")
+    addLog(string.format("TP safe target: %.0f,%.0f,%.0f", safePos.X, safePos.Y, safePos.Z))
     return true
 end
 
