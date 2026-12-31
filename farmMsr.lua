@@ -1,7 +1,6 @@
 -- script auto farm msr by RoizzTzy | Delta
--- Fix: teleport ke grass pakai PivotTo (bukan PrimaryPart),
--- log posisi target vs actual, pastiin motor benar-benar pindah ke MSR_Ground.Grass.
--- UI modern + default OFF.
+-- Fix: kalau onBike=false tapi landedOnce=true (char kluar motor), reset loop.
+-- Timeout 8s di state "riding motor" -> force spawn ulang + despawn sisa.
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -41,8 +40,7 @@ local CONFIG = {
     speedX = 1.5,
     shiftKey = "LeftShift",
     defaultBikeId = "",
-    -- Kunci grass safe position — override manual kalau perlu
-    forceGrassPos = nil,  -- {x=..., y=..., z=...} atau nil
+    ridingTimeout = 8,          -- detik sebelum reset kalau stuck di "riding motor..."
 }
 
 local MotorSpawnFolder = ReplicatedStorage:FindFirstChild("MotorSpawn")
@@ -64,7 +62,6 @@ local THEME = {
     paused = Color3.fromRGB(200, 80, 90),
 }
 
--- GUI (sama kayak v38)
 local gui = Instance.new("ScreenGui")
 gui.Name = "RoizzTzy_AutoFarm"
 gui.ResetOnSpawn = false
@@ -273,7 +270,6 @@ end
 
 local function setSub(t) if CONFIG.enabled then sub.Text = t end end
 
--- ============ GAS ============
 local gasBtn, gasHeld, lastGasPress = nil, false, 0
 local lastGasScan = 0
 local gasBtnLogged = false
@@ -328,6 +324,7 @@ toggleBtn.MouseButton1Click:Connect(function()
         lowSpeedSince = 0
         tpCount = 0
         posCheckRef = nil
+        ridingSince = 0
     end
     updateUI()
     addLog(CONFIG.enabled and "ON" or "OFF")
@@ -363,7 +360,6 @@ game:GetService("UserInputService").InputChanged:Connect(function(input)
     end
 end)
 
--- ============ SAFE FIELD ============
 local BLACKLIST_FIELD = {
     slope = true, hill = true, ramp = true, road = true, track = true,
     wall = true, building = true, house = true, bridge = true, mount = true,
@@ -506,7 +502,6 @@ local safeField, safePos = nil, nil
 local function initSafeField()
     safeField = findSafeField()
     if safeField then
-        -- Posisi safe = permukaan atas part grass
         local surfaceY = safeField.Position.Y + safeField.Size.Y / 2
         safePos = Vector3.new(safeField.Position.X, surfaceY + CONFIG.spawnHeight, safeField.Position.Z)
         addLog("Safe: " .. safeField:GetFullName())
@@ -515,7 +510,6 @@ local function initSafeField()
     end
 end
 
--- ============ BIKE ============
 local bikeIds = {}
 local listScanned = false
 local function scanBikeList()
@@ -593,7 +587,6 @@ local function tryMotorSpawn()
     addLog('spawn "' .. bikeId .. '"')
 end
 
--- ============ RIDE ============
 local lastRide = 0
 local promptLogged = false
 local rideAttempts = 0
@@ -688,7 +681,6 @@ local function tryRide()
     end
 end
 
--- ============ TELEPORT SAFE (v39 — PIVOTTO + LOG POSISI) ============
 local settleUntil = 0
 local landedOnce = false
 
@@ -709,11 +701,9 @@ local function teleportToSafe()
     end
     local uprightCF = CFrame.new(safePos) * CFrame.Angles(0, yaw, 0)
 
-    -- PivotTo pakai Model:PivotTo (lebih reliable dari PrimaryPart)
     if bike then
         local ok = pcall(function() bike:PivotTo(uprightCF) end)
         if not ok then
-            -- Fallback: set semua BasePart CFrame relatif
             pcall(function()
                 local root = bike.PrimaryPart or bike:FindFirstChildWhichIsA("BasePart", true)
                 if root then
@@ -728,7 +718,6 @@ local function teleportToSafe()
         end
     end
 
-    -- Setelah motor di-pivot, paksa HRP ke posisi seat
     if bike then
         local driveSeat = bike:FindFirstChild("DriveSeat", true)
         if driveSeat then
@@ -752,7 +741,6 @@ local function teleportToSafe()
     return true
 end
 
--- ============ SHIFT ============
 local lastShift = 0
 local shiftLogged = false
 
@@ -785,7 +773,6 @@ local function readRpSpeedKmh(bike)
     return nil
 end
 
--- ============ MAIN LOOP ============
 local lastPos, lastPosCheck, noMoveSince = nil, 0, 0
 local posCheckRef, posCheckAt = nil, 0
 local lastStatus, initDone, startTime = 0, false, 0
@@ -795,6 +782,7 @@ local wasDead = false
 local gearForcedLog = false
 local lowSpeedSince = 0
 local tpCount = 0
+local ridingSince = 0
 
 task.spawn(function()
     task.wait(1.5)
@@ -840,6 +828,7 @@ RunService.Heartbeat:Connect(function(dt)
             lowSpeedSince = 0
             tpCount = 0
             posCheckRef = nil
+            ridingSince = 0
             if os.clock() - deadSince > CONFIG.respawnWait then
                 if char:FindFirstChild("HumanoidRootPart") and humanoid.Health > 0 then
                     wasDead = false
@@ -863,13 +852,35 @@ RunService.Heartbeat:Connect(function(dt)
             lastRide = 0
             lastMotorSpawn = 0
             posCheckRef = nil
+            ridingSince = 0
             addLog("Hidup lagi — spawn baru")
         end
 
         local onBike = humanoid.SeatPart ~= nil
         if not onBike then
             releaseGas()
-            landedOnce = false
+
+            -- FIX: kalau landedOnce=true tapi onBike=false (kluar dari motor)
+            if landedOnce then
+                addLog("kluar dari motor -> reset loop")
+                landedOnce = false
+                lastMotorSpawn = 0
+                ridingSince = 0
+            end
+
+            ridingSince = ridingSince == 0 and os.clock() or ridingSince
+
+            -- FIX: timeout stuck di "riding motor..."
+            if os.clock() - ridingSince > CONFIG.ridingTimeout then
+                addLog("timeout " .. CONFIG.ridingTimeout .. "s riding -> reset")
+                ridingSince = 0
+                lastMotorSpawn = 0
+                despawnBike()
+                task.wait(CONFIG.despawnWait)
+                tryMotorSpawn()
+                return
+            end
+
             local bike = findMyBike()
             if not bike then
                 setSub("spawning motor...")
@@ -881,6 +892,8 @@ RunService.Heartbeat:Connect(function(dt)
                 return
             end
         end
+
+        ridingSince = 0
 
         local bike = findMyBike()
         if not bike then setSub("no bike") return end
