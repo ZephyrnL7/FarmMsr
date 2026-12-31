@@ -1,6 +1,5 @@
 -- script auto farm msr by RoizzTzy | Delta
--- Fix: findSafeField filter flat (Surface normal up, no slope, min 300x300),
--- raycast 4 arah buat cek bebas bukit, fallback spawn awal.
+-- v38 FINAL — full script, prioritas MSR_Ground.Grass, anti slope/bukit.
 -- UI modern + default OFF.
 
 local Players = game:GetService("Players")
@@ -10,11 +9,11 @@ local LP = Players.LocalPlayer
 
 local CONFIG = {
     enabled = false,
-    minFieldSize = 300,           -- part minimal 300x300 stud = lapangan luas
-    flatnessTolerance = 0.1,       -- Surface normal Y harus >= 0.99 (super flat)
+    minFieldSize = 300,
+    flatnessTolerance = 0.1,
     spawnHeight = 5,
-    checkSlopeRadius = 80,         -- raycast 4 arah radius 80 buat cek bebas bukit
-    maxSlopeHeightDiff = 8,        -- perbedaan tinggi max 8 stud antar 4 titik = datar
+    checkSlopeRadius = 80,
+    maxSlopeHeightDiff = 8,
     gasMode = "all",
     gasInterval = 0.08,
     lowSpeedKmh = 10,
@@ -62,7 +61,7 @@ local THEME = {
     paused = Color3.fromRGB(200, 80, 90),
 }
 
--- GUI (sama kayak v36)
+-- ============ GUI ============
 local gui = Instance.new("ScreenGui")
 gui.Name = "RoizzTzy_AutoFarm"
 gui.ResetOnSpawn = false
@@ -271,6 +270,7 @@ end
 
 local function setSub(t) if CONFIG.enabled then sub.Text = t end end
 
+-- ============ GAS ============
 local gasBtn, gasHeld, lastGasPress = nil, false, 0
 local lastGasScan = 0
 local gasBtnLogged = false
@@ -360,11 +360,12 @@ game:GetService("UserInputService").InputChanged:Connect(function(input)
     end
 end)
 
--- ============ FIND SAFE FIELD (FLAT + LUAS) ============
+-- ============ SAFE FIELD (v38 — PRIORITAS MSR_Ground.Grass) ============
 local BLACKLIST_FIELD = {
     slope = true, hill = true, ramp = true, road = true, track = true,
     wall = true, building = true, house = true, bridge = true, mount = true,
-    stair = true, cliff = true, rock = true, mountain = true,
+    stair = true, cliff = true, rock = true, mountain = true, sidewalk = true,
+    street = true, curb = true, pavement = true, lane = true,
 }
 
 local function isBlacklistedField(name)
@@ -375,14 +376,12 @@ local function isBlacklistedField(name)
     return false
 end
 
--- Raycast buat cek flatness di titik tengah part
 local function checkFlatness(part)
     local origin = part.Position + Vector3.new(0, part.Size.Y / 2 + 2, 0)
     local params = RaycastParams.new()
     params.FilterType = Enum.RaycastFilterType.Exclude
     params.FilterDescendantsInstances = {LP.Character}
 
-    -- Raycast turun di 5 titik (tengah + 4 sudut)
     local points = {
         origin,
         origin + Vector3.new(CONFIG.checkSlopeRadius, 0, 0),
@@ -397,13 +396,11 @@ local function checkFlatness(part)
         if ray and ray.Instance and ray.Instance:IsA("BasePart") then
             table.insert(heights, ray.Position.Y)
         else
-            return false  -- ada titik yang gak nemu tanah = gak flat/luas
+            return false
         end
     end
-
     if #heights < 5 then return false end
 
-    -- Cek perbedaan tinggi max antar 5 titik
     local minH, maxH = heights[1], heights[1]
     for _, h in ipairs(heights) do
         if h < minH then minH = h end
@@ -414,15 +411,49 @@ local function checkFlatness(part)
 end
 
 local function findSafeField()
+    -- PRIORITAS 1: MSR_Ground.Grass langsung
+    local msrGround = workspace:FindFirstChild("MSR_Ground")
+    if msrGround then
+        local g = msrGround:FindFirstChild("Grass")
+        if g and g:IsA("BasePart") then
+            local ok, diff = checkFlatness(g)
+            if ok then
+                addLog("Flat field (priority): " .. g:GetFullName() .. " diff=" .. string.format("%.1f", diff))
+                return g
+            else
+                addLog("MSR_Ground.Grass ada tapi slope diff=" .. string.format("%.1f", diff or -1))
+            end
+        end
+    end
+
+    -- PRIORITAS 2: semua part dengan nama grass/field/ground/flat + luas
+    local namedCandidates = {}
+    for _, v in ipairs(workspace:GetDescendants()) do
+        if v:IsA("BasePart") then
+            local n = v.Name:lower()
+            if (n:find("grass") or n:find("field") or n:find("ground") or n:find("flat"))
+                and v.Size.X >= CONFIG.minFieldSize and v.Size.Z >= CONFIG.minFieldSize then
+                table.insert(namedCandidates, v)
+            end
+        end
+    end
+    for _, c in ipairs(namedCandidates) do
+        local ok, diff = checkFlatness(c)
+        if ok then
+            addLog("Flat field: " .. c:GetFullName() .. " diff=" .. string.format("%.1f", diff))
+            return c
+        else
+            addLog("Skip " .. c.Name .. " (slope diff=" .. string.format("%.1f", diff or -1) .. ")")
+        end
+    end
+
+    -- PRIORITAS 3: semua part luas + flatness check
     local candidates = {}
     for _, v in ipairs(workspace:GetDescendants()) do
         if v:IsA("BasePart") then
             local size = v.Size
-            -- Cek ukuran minimal 300x300 (lapangan luas)
             if size.X >= CONFIG.minFieldSize and size.Z >= CONFIG.minFieldSize and size.Y < 15 then
-                -- Cek nama gak blacklist
                 if not isBlacklistedField(v.Name) then
-                    -- Cek surface normal (flat ke atas)
                     local up = v.CFrame.UpVector
                     if up.Y >= (1 - CONFIG.flatnessTolerance) then
                         table.insert(candidates, v)
@@ -431,22 +462,18 @@ local function findSafeField()
             end
         end
     end
-
     if #candidates == 0 then
-        -- Fallback: part luas tanpa filter name & normal
         for _, v in ipairs(workspace:GetDescendants()) do
             if v:IsA("BasePart") and v.Size.X >= CONFIG.minFieldSize and v.Size.Z >= CONFIG.minFieldSize then
                 table.insert(candidates, v)
             end
         end
     end
-
     if #candidates == 0 then
         addLog("no candidate field found")
         return nil
     end
 
-    -- Urutkan kandidat: yang namanya mengandung 'grass' / 'ground' / 'field' / 'flat' prioritaskan
     local scored = {}
     for _, c in ipairs(candidates) do
         local n = c.Name:lower()
@@ -460,19 +487,17 @@ local function findSafeField()
     end
     table.sort(scored, function(a, b) return a.score > b.score end)
 
-    -- Cek flatness tiap kandidat (max 10 buat hemat time)
     for i = 1, math.min(#scored, 10) do
         local p = scored[i].part
         local ok, diff = checkFlatness(p)
         if ok then
-            addLog("Flat field: " .. p:GetFullName() .. " diff=" .. string.format("%.1f", diff))
+            addLog("Flat field (fallback): " .. p:GetFullName() .. " diff=" .. string.format("%.1f", diff))
             return p
         else
-            addLog("Skip " .. p.Name .. " (slope diff=" .. string.format("%.1f", diff) .. ")")
+            addLog("Skip " .. p.Name .. " (slope diff=" .. string.format("%.1f", diff or -1) .. ")")
         end
     end
 
-    -- Fallback: kandidat terbaik aja
     addLog("No flat field found, using best candidate")
     return scored[1].part
 end
