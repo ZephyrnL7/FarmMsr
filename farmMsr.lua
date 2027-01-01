@@ -1,8 +1,9 @@
 -- script auto farm msr by RoizzTzy | Delta
--- v53: titik teleport tetap -669.05, 3.61, -12523.71 dari load.
--- Tambah slider ukuran UI pakai UIScale di frame utama Rayfield.
+-- v63: background ditanam di kode, Tampilan pindah ke Pengaturan, perbaikan minimize.
+-- v62: perbaikan Home macet saat slider digeser.
+-- v61: tombol gaya Mac, font pixel, background grid 4 kolom x 7 baris (28 frame).
 
-local Rayfield = loadstring(game:HttpGet("https://sirius.menu/gen2"))()
+local WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -10,7 +11,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Lighting = game:GetService("Lighting")
 local HttpService = game:GetService("HttpService")
 local VirtualInputManager = game:GetService("VirtualInputManager")
-local CoreGui = game:GetService("CoreGui")
+local MarketplaceService = game:GetService("MarketplaceService")
+local ContentProvider = game:GetService("ContentProvider")
 local LP = Players.LocalPlayer
 
 local CONFIG = {
@@ -18,9 +20,26 @@ local CONFIG = {
     startGear = 2,
     boostEnabled = true,
     lowPerf = false,
-    ukuranUI = 85,
+    ukuranUI = 100,
     spawnHeight = 2.5,
     titikTetap = Vector3.new(-669.05, 3.61, -12523.71),
+    -- urutkan sheet 1, 2, 3, 4 (tiap sheet 28 frame)
+    backgroundSheets = {
+        "rbxassetid://129950976527795",
+        "rbxassetid://113154599496672",
+        "rbxassetid://102078524644350",
+        "rbxassetid://79194136655386",
+    },
+    backgroundKolom = 4,
+    backgroundBaris = 7,
+    backgroundFps = 15,
+    backgroundTransparansi = 0.2,
+    backgroundLebar = 1024,
+    backgroundTinggi = 1008,
+    -- isi link sosmed kamu di sini
+    linkDiscord = "https://discord.gg/qPQpNFARf",
+    linkTiktok = "https://tiktok.com/@frzvz",
+    linkWhatsapp = "",
     tpCheckDelay = 0.5,
     tpCheckMaxDriftY = 10,
     tpCheckMaxDriftXZ = 20,
@@ -39,7 +58,7 @@ local CONFIG = {
     targetGear = 5,
     forceGear = true,
     forceGearRetry = 0.5,
-    logMax = 60,
+    logMax = 100,
     respawnWait = 3,
     motorSpawnCooldown = 3.5,
     rideCooldown = 1.5,
@@ -66,6 +85,10 @@ local tryShiftKey
 local teleportToSafe
 local aturUkuranUI
 
+local lastGearValue = 0
+local lastSpeedValue = 0
+local lastTpValue = 0
+
 local logs = {}
 local function addLog(msg)
     local t = os.date("%H:%M:%S")
@@ -74,54 +97,131 @@ local function addLog(msg)
     print("[RoizzTzy] " .. msg)
 end
 
--- ============ UI ============
-local window = Rayfield:CreateWindow({
-    name = "script auto farm msr by RoizzTzy",
-    subtitle = "v53 · ukuran UI bisa diatur",
-    sidebarLayout = true,
-    configuration = {
-        autoSave = true,
-        autoLoad = true,
-        fileName = "MSR_AutoFarm_RoizzTzy",
-    },
+local function notif(judul, isi)
+    pcall(function()
+        WindUI:Notify({
+            Title = judul,
+            Content = isi,
+            Duration = 4,
+            Icon = "info",
+        })
+    end)
+end
+
+-- ============ WINDUI ============
+pcall(function()
+    WindUI:SetFont("rbxasset://fonts/families/PressStart2P.json")
+end)
+
+local Window = WindUI:CreateWindow({
+    Title = "Auto Farm MSR [BETA]",
+    Icon = "bike",
+    Author = "ZephyrnL7",
+    Folder = "MSR_AutoFarm",
+    Size = UDim2.fromOffset(520, 420),
+    Transparent = true,
+    Theme = "Dark",
+    SideBarWidth = 170,
+    Background = "flow",
+    KeySystem = false,
+    OpenButton = { Title = "Open Menu", Enabled = true, Draggable = true, OnlyMobile = false },
+    Topbar = { Height = 44, ButtonsType = "Mac" },
 })
 
-local home = window:CreateTab({ name = "Home", icon = 93364949241311 })
-local stats = window:CreateTab({ name = "Statistik", icon = 85925158736685 })
-local fields = window:CreateTab({ name = "Pengaturan", icon = 100604009889706 })
+-- ============ TAB INFO (HALAMAN AWAL) ============
+local Info = Window:Tab({ Title = "Info", Icon = "user", Desc = "halaman awal" })
 
-home:CreateSection({ name = "Farm" })
-home:CreateToggle({
-    name = "Auto Farm NYALA/MATI",
-    value = false,
-    callback = function(enabled)
-        CONFIG.enabled = enabled
-        addLog("Auto farm = " .. tostring(enabled))
+local avatar = ""
+pcall(function()
+    avatar = Players:GetUserThumbnailAsync(LP.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
+end)
+
+Info:Paragraph({
+    Title = "Halo, " .. LP.DisplayName,
+    Desc = string.format("@%s\nID: %d\nUmur akun: %d hari", LP.Name, LP.UserId, LP.AccountAge),
+    Image = avatar,
+    ImageSize = 48,
+})
+
+local statusServer = Info:Paragraph({ Title = "Status", Desc = "memuat..." })
+
+do
+    local frame, mulai = 0, os.clock()
+    RunService.RenderStepped:Connect(function()
+        frame = frame + 1
+        local lewat = os.clock() - mulai
+        if lewat < 1 then return end
+        local fps = math.floor(frame / lewat + 0.5)
+        frame, mulai = 0, os.clock()
+        local ping = 0
+        pcall(function()
+            ping = math.floor(game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue())
+        end)
+        pcall(function()
+            statusServer:SetDesc(string.format("FPS: %d\nPing: %d ms\nPlayer: %d/%d",
+                fps, ping, #Players:GetPlayers(), Players.MaxPlayers))
+        end)
+    end)
+end
+
+Info:Section({ Title = "Join Sosmed" })
+for _, sosmed in ipairs({
+    { "Discord", CONFIG.linkDiscord },
+    { "TikTok", CONFIG.linkTiktok },
+    { "WhatsApp", CONFIG.linkWhatsapp },
+}) do
+    local nama, link = sosmed[1], sosmed[2]
+    if link ~= "" then
+        Info:Button({
+            Title = "Join " .. nama,
+            Desc = "salin link",
+            Callback = function()
+                if setclipboard then
+                    setclipboard(link)
+                    notif(nama, "link disalin, paste di browser")
+                else
+                    notif(nama, link)
+                end
+            end,
+        })
+    end
+end
+task.defer(function() pcall(function() Info:Select() end) end)
+
+local Home = Window:Tab({ Title = "Home", Icon = "house", Desc = "kontrol utama" })
+local Pengaturan = Window:Tab({ Title = "Pengaturan", Icon = "settings", Desc = "setelan motor dan tampilan" })
+
+Home:Section({ Title = "Farm" })
+Home:Toggle({
+    Title = "Auto Farm",
+    Desc = "jalankan atau hentikan auto farm",
+    Default = false,
+    Callback = function(state)
+        CONFIG.enabled = state
+        addLog("Auto farm = " .. tostring(state))
     end,
 })
-home:CreateSlider({
-    name = "Gear Awal",
-    range = { 1, 5 },
-    increment = 1,
-    value = CONFIG.startGear,
-    callback = function(value)
+Home:Slider({
+    Title = "Gear Awal",
+    Desc = "gear yang dipaksa setelah naik motor",
+    Value = { Min = 1, Max = 5, Default = CONFIG.startGear },
+    Callback = function(value)
         CONFIG.startGear = math.floor(value)
         addLog("Gear awal = " .. CONFIG.startGear)
     end,
 })
-home:CreateSlider({
-    name = "Batas RPM Shift",
-    range = { 8000, 14000 },
-    increment = 200,
-    value = CONFIG.shiftRPM,
-    suffix = " rpm",
-    callback = function(value)
+Home:Slider({
+    Title = "Batas RPM Shift",
+    Desc = "RPM untuk pindah gear otomatis",
+    Value = { Min = 8000, Max = 14000, Default = CONFIG.shiftRPM },
+    Callback = function(value)
         CONFIG.shiftRPM = math.floor(value)
     end,
 })
-home:CreateButton({
-    name = "Dump MSR_Tune",
-    callback = function()
+Home:Button({
+    Title = "Dump MSR_Tune",
+    Desc = "cetak isi tune motor ke console",
+    Callback = function()
         local bike = findMyBike and findMyBike()
         if not bike then addLog("motor gak ketemu") return end
         local raw = bike:GetAttribute("MSR_Tune")
@@ -139,26 +239,85 @@ home:CreateButton({
         end
     end,
 })
+Home:Button({
+    Title = "Lihat Status",
+    Desc = "tampilkan gear, kecepatan, dan jumlah TP",
+    Callback = function()
+        local isi = string.format("gear=%d | speed=%.0f km/jam | TP=%d", lastGearValue, lastSpeedValue, lastTpValue)
+        notif("Status", isi)
+        addLog("Status: " .. isi)
+    end,
+})
 
-home:CreateSection({ name = "Tampilan" })
-home:CreateSlider({
-    name = "Ukuran UI (%)",
-    range = { 60, 120 },
-    increment = 5,
-    value = CONFIG.ukuranUI,
-    suffix = " %",
-    callback = function(value)
-        CONFIG.ukuranUI = math.floor(value)
-        if aturUkuranUI then
-            aturUkuranUI(CONFIG.ukuranUI)
+Pengaturan:Section({ Title = "Persiapan" })
+Pengaturan:Toggle({
+    Title = "Mode Boost (MSR_SpeedX x 1.4)",
+    Desc = "pengali kecepatan RPM",
+    Default = CONFIG.boostEnabled,
+    Callback = function(state)
+        CONFIG.boostEnabled = state
+        addLog("Boost = " .. tostring(state))
+    end,
+})
+Pengaturan:Input({
+    Title = "ID Motor Default",
+    Desc = "nama motor yang dipakai saat spawn",
+    Value = "",
+    Placeholder = "y15nosrestroe",
+    Callback = function(text)
+        if text and text ~= "" then
+            CONFIG.defaultBikeId = text
+            addLog("Motor default = " .. text)
         end
     end,
 })
-home:CreateDropdown({
-    name = "Mode Performa",
-    options = { "Tinggi", "Sedang", "Rendah", "Sangat Rendah" },
-    value = "Tinggi",
-    callback = function(option)
+Pengaturan:Keybind({
+    Title = "Shift Manual",
+    Desc = "tombol pindah gear manual",
+    Value = "LeftShift",
+    Callback = function()
+        if tryShiftKey then tryShiftKey() end
+    end,
+})
+Pengaturan:Section({ Title = "Tampilan" })
+local function aturTransparansi(nilai)
+    CONFIG.backgroundTransparansi = nilai
+    WindUI.TransparencyValue = nilai
+    local wadah = _G.MSR_BackgroundLabel
+    if wadah then
+        for _, label in ipairs(wadah:GetChildren()) do
+            if label:IsA("ImageLabel") and label.ImageTransparency < 1 then
+                label.ImageTransparency = nilai
+            end
+        end
+    end
+    local main = Window.UIElements and Window.UIElements.Main
+    local latar = main and main:FindFirstChild("Background")
+    if latar then latar.ImageTransparency = nilai end
+end
+Pengaturan:Slider({
+    Title = "Transparansi (%)",
+    Desc = "makin besar makin tembus pandang",
+    Value = { Min = 0, Max = 90, Default = math.floor(CONFIG.backgroundTransparansi * 100) },
+    Callback = function(value)
+        aturTransparansi(math.floor(value) / 100)
+    end,
+})
+Pengaturan:Slider({
+    Title = "Ukuran UI (%)",
+    Desc = "geser buat kecilin atau besarin jendela",
+    Value = { Min = 60, Max = 120, Default = CONFIG.ukuranUI },
+    Callback = function(value)
+        CONFIG.ukuranUI = math.floor(value)
+        if aturUkuranUI then aturUkuranUI(CONFIG.ukuranUI) end
+    end,
+})
+Pengaturan:Dropdown({
+    Title = "Mode Performa",
+    Desc = "atur kualitas grafis game",
+    Values = { "Tinggi", "Sedang", "Rendah", "Sangat Rendah" },
+    Value = "Tinggi",
+    Callback = function(option)
         CONFIG.lowPerf = option ~= "Tinggi"
         if option == "Sangat Rendah" then
             pcall(function()
@@ -189,122 +348,100 @@ home:CreateDropdown({
     end,
 })
 
-stats:CreateSection({ name = "Sesi" })
-local gearStat = stats:CreateStat({ name = "Gear Sekarang", value = 0 })
-local speedStat = stats:CreateStat({ name = "Kecepatan km/jam", value = 0 })
-local tpStat = stats:CreateStat({ name = "Jumlah TP", value = 0 })
-local spawnStat = stats:CreateStat({ name = "Jumlah Spawn", value = 0 })
+Pengaturan:Section({ Title = "Info" })
+Pengaturan:Button({
+    Title = "Lihat Kredit",
+    Desc = "info script",
+    Callback = function()
+        notif("auto farm msr by ZephyrnL7", "v63 WindUI")
+    end,
+})
 
-fields:CreateSection({ name = "Persiapan" })
-fields:CreateToggle({
-    name = "Mode Boost (MSR_SpeedX x 1.4)",
-    value = CONFIG.boostEnabled,
-    callback = function(enabled)
-        CONFIG.boostEnabled = enabled
-        addLog("Boost = " .. tostring(enabled))
-    end,
-})
-fields:CreateInput({
-    name = "ID Motor Default",
-    placeholder = "y15nosrestroe",
-    callback = function(text)
-        if text and text ~= "" then
-            CONFIG.defaultBikeId = text
-            addLog("Motor default = " .. text)
+-- ============ BACKGROUND ANIMASI ============
+local function pasangBackground()
+    local main = Window.UIElements and Window.UIElements.Main
+    local latar = main and main:WaitForChild("Background", 10)
+    if not latar then
+        addLog("lapisan background WindUI tidak ketemu")
+        return
+    end
+
+    if _G.MSR_BackgroundLabel then
+        pcall(function() _G.MSR_BackgroundLabel:Destroy() end)
+    end
+
+    local kolom, baris = CONFIG.backgroundKolom, CONFIG.backgroundBaris
+    local perSheet = kolom * baris
+    local total = perSheet * #CONFIG.backgroundSheets
+    local fw = math.floor(CONFIG.backgroundLebar / kolom)
+    local fh = math.floor(CONFIG.backgroundTinggi / baris)
+
+    local wadah = Instance.new("Frame")
+    wadah.Name = "BackgroundAnimasiCustom"
+    wadah.Size = UDim2.new(1, 0, 1, 0)
+    wadah.BackgroundTransparency = 1
+
+    -- satu label per sheet supaya tidak kedip waktu ganti sheet
+    local labels = {}
+    for n, id in ipairs(CONFIG.backgroundSheets) do
+        local label = Instance.new("ImageLabel")
+        label.Size = UDim2.new(1, 0, 1, 0)
+        label.BackgroundTransparency = 1
+        label.Image = id
+        label.ImageTransparency = n == 1 and CONFIG.backgroundTransparansi or 1
+        label.ScaleType = Enum.ScaleType.Crop
+        label.ImageRectSize = Vector2.new(fw, fh)
+
+        local sudut = Instance.new("UICorner")
+        sudut.CornerRadius = UDim.new(0, 16)
+        sudut.Parent = label
+
+        label.Parent = wadah
+        labels[n] = label
+    end
+
+    wadah.Parent = latar
+    _G.MSR_BackgroundLabel = wadah
+    WindUI.TransparencyValue = CONFIG.backgroundTransparansi
+    latar.ImageTransparency = CONFIG.backgroundTransparansi
+
+    task.spawn(function()
+        pcall(function() ContentProvider:PreloadAsync(labels) end)
+        local aktif = labels[1]
+        local mulai = os.clock()
+        while _G.MSR_BackgroundLabel == wadah and wadah.Parent do
+            local idx = math.floor((os.clock() - mulai) * CONFIG.backgroundFps) % total
+            local label = labels[math.floor(idx / perSheet) + 1]
+            local f = idx % perSheet
+            label.ImageRectOffset = Vector2.new((f % kolom) * fw, math.floor(f / kolom) * fh)
+            if label ~= aktif then
+                label.ImageTransparency = CONFIG.backgroundTransparansi
+                aktif.ImageTransparency = 1
+                aktif = label
+            end
+            task.wait()
         end
-    end,
-})
-fields:CreateKeybind({
-    name = "Shift Manual",
-    value = Enum.KeyCode.LeftShift,
-    callback = function()
-        if tryShiftKey then tryShiftKey() end
-    end,
-})
-fields:CreateSection({ name = "Info" })
-fields:CreateButton({
-    name = "Lihat Kredit",
-    callback = function()
-        window:Notify({
-            title = "script auto farm msr by RoizzTzy",
-            content = "v53 · ukuran UI bisa diatur",
-            icon = 125823673784681,
-        })
-    end,
-})
+    end)
+    addLog("background animasi dipasang")
+end
 
 -- ============ UKURAN UI ============
-local function cariScreenRayfield()
-    local roots = { CoreGui, LP:FindFirstChild("PlayerGui") }
-    for _, root in ipairs(roots) do
-        if root then
-            for _, d in ipairs(root:GetChildren()) do
-                if d:IsA("ScreenGui") and d.Name:lower():find("rayfield") then
-                    return d
-                end
-            end
-        end
-    end
-    for _, root in ipairs(roots) do
-        if root then
-            for _, d in ipairs(root:GetDescendants()) do
-                if d:IsA("ScreenGui") and d.Name:lower():find("rayfield") then
-                    return d
-                end
-            end
-        end
-    end
-    return nil
-end
-
-local function cariFrameUtama(sg)
-    local kandidat = {}
-    for _, v in ipairs(sg:GetDescendants()) do
-        if v:IsA("Frame") and v.Visible then
-            local p = v.Parent
-            local dekatRoot = false
-            if p == sg then
-                dekatRoot = true
-            elseif p and p:IsA("Frame") and p.Parent == sg then
-                dekatRoot = true
-            elseif p and p:IsA("Folder") then
-                dekatRoot = true
-            end
-            if dekatRoot then
-                local sz = v.AbsoluteSize
-                if sz.X > 200 and sz.Y > 150 then
-                    table.insert(kandidat, v)
-                end
-            end
-        end
-    end
-    table.sort(kandidat, function(a, b)
-        return (a.AbsoluteSize.X * a.AbsoluteSize.Y) > (b.AbsoluteSize.X * b.AbsoluteSize.Y)
-    end)
-    return kandidat[1]
-end
-
 aturUkuranUI = function(persen)
-    local sg = cariScreenRayfield()
-    if not sg then
-        addLog("UI Rayfield belum ketemu")
-        return false
+    local w = math.floor(520 * persen / 100)
+    local h = math.floor(420 * persen / 100)
+    local ok = pcall(function()
+        if Window.SetSize then
+            Window:SetSize(UDim2.fromOffset(w, h))
+        elseif Window.Resize then
+            Window:Resize(UDim2.fromOffset(w, h))
+        elseif Window.SetWindowSize then
+            Window:SetWindowSize(UDim2.fromOffset(w, h))
+        end
+    end)
+    if not ok then
+        addLog("ukuran UI gagal diubah")
     end
-    local frame = cariFrameUtama(sg)
-    if not frame then
-        addLog("frame utama UI belum ketemu")
-        return false
-    end
-    local skala = frame:FindFirstChildOfClass("UIScale")
-    if not _G.RayfieldDasarSkala then
-        _G.RayfieldDasarSkala = skala and skala.Scale or 1
-    end
-    if not skala then
-        skala = Instance.new("UIScale")
-        skala.Parent = frame
-    end
-    skala.Scale = _G.RayfieldDasarSkala * (persen / 100)
-    return true
+    return ok
 end
 
 -- ============ HELPER ============
@@ -400,7 +537,6 @@ local function tryMotorSpawn()
     end
     pcall(function() MotorSpawnReq:FireServer("spawn", bikeId) end)
     spawnCount = spawnCount + 1
-    if spawnStat then spawnStat:Set(spawnCount) end
     addLog('spawn "' .. bikeId .. '"')
 end
 
@@ -586,13 +722,11 @@ task.spawn(function()
     scanGasButton()
     initDone = true
     startTime = os.clock()
-    addLog("v53 siap. titik tetap dipakai, tap Auto Farm NYALA")
+    addLog("v63 WindUI siap")
     task.delay(0.5, function()
         aturUkuranUI(CONFIG.ukuranUI)
     end)
-    task.delay(2.0, function()
-        aturUkuranUI(CONFIG.ukuranUI)
-    end)
+    task.delay(0.5, pasangBackground)
 end)
 
 RunService.Heartbeat:Connect(function()
@@ -714,6 +848,7 @@ RunService.Heartbeat:Connect(function()
         local gear = bike:GetAttribute("MSR_Gear") or bike:GetAttribute("Gear") or 0
         local gv = findGearValue(bike)
         if gv then gear = gv.Value end
+        lastGearValue = gear
 
         if gear < CONFIG.startGear then
             forceGearOne(bike, gear)
@@ -747,6 +882,8 @@ RunService.Heartbeat:Connect(function()
         local rpKmh = readRpSpeedKmh(bike)
         local kmh = hrpKmh
         if rpKmh and rpKmh < kmh then kmh = rpKmh end
+        lastSpeedValue = kmh
+        lastTpValue = tpCount
 
         local up = hrp.CFrame.UpVector
         if up.Y < 0.5 then
@@ -801,15 +938,8 @@ RunService.Heartbeat:Connect(function()
                 if kmh > 30 then tpCount = 0 end
             end
         end
-
-        if os.clock() - lastStatus > 0.4 then
-            lastStatus = os.clock()
-            if gearStat then gearStat:Set(gear) end
-            if speedStat then speedStat:Set(math.floor(kmh)) end
-            if tpStat then tpStat:Set(tpCount) end
-        end
     end)
 end)
 
-addLog("v53 loaded. ukuran UI bisa digeser lewat slider.")
+addLog("v63 loaded")
 _G.RoizzTzy_AutoFarm = CONFIG
