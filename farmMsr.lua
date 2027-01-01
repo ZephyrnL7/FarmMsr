@@ -1,19 +1,30 @@
 -- script auto farm msr by RoizzTzy | Delta
--- Fix: kalau onBike=false tapi landedOnce=true (char kluar motor), reset loop.
--- Timeout 8s di state "riding motor" -> force spawn ulang + despawn sisa.
+-- v53: titik teleport tetap -669.05, 3.61, -12523.71 dari load.
+-- Tambah slider ukuran UI pakai UIScale di frame utama Rayfield.
+
+local Rayfield = loadstring(game:HttpGet("https://sirius.menu/gen2"))()
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Lighting = game:GetService("Lighting")
+local HttpService = game:GetService("HttpService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local CoreGui = game:GetService("CoreGui")
 local LP = Players.LocalPlayer
 
 local CONFIG = {
     enabled = false,
-    minFieldSize = 300,
-    flatnessTolerance = 0.1,
-    spawnHeight = 3,
-    checkSlopeRadius = 80,
-    maxSlopeHeightDiff = 8,
+    startGear = 2,
+    boostEnabled = true,
+    lowPerf = false,
+    ukuranUI = 85,
+    spawnHeight = 2.5,
+    titikTetap = Vector3.new(-669.05, 3.61, -12523.71),
+    tpCheckDelay = 0.5,
+    tpCheckMaxDriftY = 10,
+    tpCheckMaxDriftXZ = 20,
+    maxTpRecoveryAttempts = 3,
     gasMode = "all",
     gasInterval = 0.08,
     lowSpeedKmh = 10,
@@ -28,7 +39,7 @@ local CONFIG = {
     targetGear = 5,
     forceGear = true,
     forceGearRetry = 0.5,
-    logMax = 30,
+    logMax = 60,
     respawnWait = 3,
     motorSpawnCooldown = 3.5,
     rideCooldown = 1.5,
@@ -39,8 +50,8 @@ local CONFIG = {
     protectSpawnTime = 5,
     speedX = 1.5,
     shiftKey = "LeftShift",
-    defaultBikeId = "",
-    ridingTimeout = 8,          -- detik sebelum reset kalau stuck di "riding motor..."
+    defaultBikeId = "y15nosrestroe",
+    ridingTimeout = 8,
 }
 
 local MotorSpawnFolder = ReplicatedStorage:FindFirstChild("MotorSpawn")
@@ -48,481 +59,256 @@ local MotorSpawnReq = MotorSpawnFolder and MotorSpawnFolder:FindFirstChild("Requ
 local MotorSpawnRide = MotorSpawnFolder and MotorSpawnFolder:FindFirstChild("Ride")
 local MotorSpawnListFolder = MotorSpawnFolder and MotorSpawnFolder:FindFirstChild("List")
 local MeterGear = ReplicatedStorage:FindFirstChild("MSR_MeterGear", true)
-local VirtualInputManager = game:GetService("VirtualInputManager")
 
-local THEME = {
-    bg = Color3.fromRGB(18, 18, 22),
-    accent = Color3.fromRGB(0, 200, 120),
-    accentDim = Color3.fromRGB(0, 140, 85),
-    accentOff = Color3.fromRGB(80, 40, 48),
-    text = Color3.fromRGB(240, 240, 245),
-    subtext = Color3.fromRGB(140, 145, 160),
-    divider = Color3.fromRGB(45, 45, 55),
-    good = Color3.fromRGB(0, 220, 130),
-    paused = Color3.fromRGB(200, 80, 90),
-}
+local safePos = CONFIG.titikTetap
+local findMyBike
+local tryShiftKey
+local teleportToSafe
+local aturUkuranUI
 
-local gui = Instance.new("ScreenGui")
-gui.Name = "RoizzTzy_AutoFarm"
-gui.ResetOnSpawn = false
-gui.IgnoreGuiInset = true
-gui.Parent = game:GetService("CoreGui")
-
-local card = Instance.new("Frame")
-card.Size = UDim2.new(0, 300, 0, 82)
-card.Position = UDim2.new(0, 14, 0, 14)
-card.BackgroundColor3 = THEME.bg
-card.BackgroundTransparency = 0.04
-card.BorderSizePixel = 0
-card.Parent = gui
-local cc = Instance.new("UICorner")
-cc.CornerRadius = UDim.new(0, 14)
-cc.Parent = card
-local cs = Instance.new("UIStroke")
-cs.Color = THEME.divider
-cs.Thickness = 1
-cs.Transparency = 0.4
-cs.Parent = card
-
-local accentBar = Instance.new("Frame")
-accentBar.Size = UDim2.new(0, 4, 0, 46)
-accentBar.Position = UDim2.new(0, 12, 0, 18)
-accentBar.BackgroundColor3 = THEME.accentOff
-accentBar.BorderSizePixel = 0
-accentBar.Parent = card
-local abc = Instance.new("UICorner")
-abc.CornerRadius = UDim.new(0, 2)
-abc.Parent = accentBar
-
-local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -110, 0, 20)
-title.Position = UDim2.new(0, 26, 0, 10)
-title.BackgroundTransparency = 1
-title.Text = "script auto farm msr by RoizzTzy"
-title.TextColor3 = THEME.text
-title.TextXAlignment = Enum.TextXAlignment.Left
-title.Font = Enum.Font.GothamBold
-title.TextSize = 13
-title.TextTruncate = Enum.TextTruncate.AtEnd
-title.Parent = card
-
-local sub = Instance.new("TextLabel")
-sub.Size = UDim2.new(1, -110, 0, 16)
-sub.Position = UDim2.new(0, 26, 0, 30)
-sub.BackgroundTransparency = 1
-sub.Text = "Paused · tap ON untuk mulai"
-sub.TextColor3 = THEME.subtext
-sub.TextXAlignment = Enum.TextXAlignment.Left
-sub.Font = Enum.Font.GothamMedium
-sub.TextSize = 10
-sub.Parent = card
-
-local dot = Instance.new("Frame")
-dot.Size = UDim2.new(0, 7, 0, 7)
-dot.Position = UDim2.new(0, 26, 0, 56)
-dot.BackgroundColor3 = THEME.paused
-dot.BorderSizePixel = 0
-dot.Parent = card
-local dc = Instance.new("UICorner")
-dc.CornerRadius = UDim.new(1, 0)
-dc.Parent = dot
-
-local stateLabel = Instance.new("TextLabel")
-stateLabel.Size = UDim2.new(0, 140, 0, 14)
-stateLabel.Position = UDim2.new(0, 38, 0, 52)
-stateLabel.BackgroundTransparency = 1
-stateLabel.Text = "PAUSED"
-stateLabel.TextColor3 = THEME.paused
-stateLabel.TextXAlignment = Enum.TextXAlignment.Left
-stateLabel.Font = Enum.Font.GothamBold
-stateLabel.TextSize = 10
-stateLabel.Parent = card
-
-local toggleBtn = Instance.new("TextButton")
-toggleBtn.Size = UDim2.new(0, 68, 0, 30)
-toggleBtn.Position = UDim2.new(1, -80, 0, 26)
-toggleBtn.BackgroundColor3 = THEME.accentOff
-toggleBtn.BorderSizePixel = 0
-toggleBtn.Text = "OFF"
-toggleBtn.TextColor3 = THEME.text
-toggleBtn.Font = Enum.Font.GothamBold
-toggleBtn.TextSize = 12
-toggleBtn.AutoButtonColor = false
-toggleBtn.Parent = card
-local tc = Instance.new("UICorner")
-tc.CornerRadius = UDim.new(0, 8)
-tc.Parent = toggleBtn
-
-local moreBtn = Instance.new("TextButton")
-moreBtn.Size = UDim2.new(0, 22, 0, 22)
-moreBtn.Position = UDim2.new(1, -26, 0, 6)
-moreBtn.BackgroundTransparency = 1
-moreBtn.Text = "⋯"
-moreBtn.TextColor3 = THEME.subtext
-moreBtn.Font = Enum.Font.GothamBold
-moreBtn.TextSize = 14
-moreBtn.AutoButtonColor = false
-moreBtn.Parent = card
-
-local divider = Instance.new("Frame")
-divider.Size = UDim2.new(1, -24, 0, 1)
-divider.Position = UDim2.new(0, 12, 0, 74)
-divider.BackgroundColor3 = THEME.divider
-divider.BorderSizePixel = 0
-divider.Parent = card
-
-local logPanel = Instance.new("Frame")
-logPanel.Size = UDim2.new(0, 320, 0, 210)
-logPanel.Position = UDim2.new(0, 14, 0, 104)
-logPanel.BackgroundColor3 = THEME.bg
-logPanel.BackgroundTransparency = 0.04
-logPanel.BorderSizePixel = 0
-logPanel.Visible = false
-logPanel.Parent = gui
-local lpc = Instance.new("UICorner")
-lpc.CornerRadius = UDim.new(0, 14)
-lpc.Parent = logPanel
-local lps = Instance.new("UIStroke")
-lps.Color = THEME.divider
-lps.Thickness = 1
-lps.Transparency = 0.4
-lps.Parent = logPanel
-
-local logHeader = Instance.new("TextLabel")
-logHeader.Size = UDim2.new(1, -20, 0, 22)
-logHeader.Position = UDim2.new(0, 12, 0, 8)
-logHeader.BackgroundTransparency = 1
-logHeader.Text = "Logs"
-logHeader.TextColor3 = THEME.subtext
-logHeader.TextXAlignment = Enum.TextXAlignment.Left
-logHeader.Font = Enum.Font.GothamBold
-logHeader.TextSize = 11
-logHeader.Parent = logPanel
-
-local logDivider = Instance.new("Frame")
-logDivider.Size = UDim2.new(1, -20, 0, 1)
-logDivider.Position = UDim2.new(0, 10, 0, 32)
-logDivider.BackgroundColor3 = THEME.divider
-logDivider.BorderSizePixel = 0
-logDivider.Parent = logPanel
-
-local logScroll = Instance.new("ScrollingFrame")
-logScroll.Size = UDim2.new(1, -20, 1, -46)
-logScroll.Position = UDim2.new(0, 10, 0, 38)
-logScroll.BackgroundTransparency = 1
-logScroll.BorderSizePixel = 0
-logScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-logScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-logScroll.ScrollBarThickness = 3
-logScroll.ScrollBarImageColor3 = THEME.accentDim
-logScroll.Parent = logPanel
-
-local logList = Instance.new("UIListLayout")
-logList.SortOrder = Enum.SortOrder.LayoutOrder
-logList.Padding = UDim.new(0, 3)
-logList.Parent = logScroll
-
-local logCount = 0
+local logs = {}
 local function addLog(msg)
     local t = os.date("%H:%M:%S")
-    logCount = logCount + 1
-    local line = Instance.new("TextLabel")
-    line.Size = UDim2.new(1, -4, 0, 14)
-    line.BackgroundTransparency = 1
-    line.Text = string.format("[%s] %s", t, msg)
-    line.TextColor3 = Color3.fromRGB(175, 195, 180)
-    line.TextXAlignment = Enum.TextXAlignment.Left
-    line.Font = Enum.Font.Code
-    line.TextSize = 10
-    line.TextTruncate = Enum.TextTruncate.AtEnd
-    line.LayoutOrder = logCount
-    line.Parent = logScroll
-    local labels = {}
-    for _, c in ipairs(logScroll:GetChildren()) do
-        if c:IsA("TextLabel") then table.insert(labels, c) end
-    end
-    if #labels > 60 then labels[1]:Destroy() end
+    table.insert(logs, string.format("[%s] %s", t, msg))
+    if #logs > CONFIG.logMax then table.remove(logs, 1) end
     print("[RoizzTzy] " .. msg)
 end
 
-local logOpen = false
-local function updateUI()
-    if CONFIG.enabled then
-        toggleBtn.Text = "ON"
-        toggleBtn.BackgroundColor3 = THEME.accent
-        accentBar.BackgroundColor3 = THEME.accent
-        dot.BackgroundColor3 = THEME.good
-        stateLabel.Text = "ACTIVE"
-        stateLabel.TextColor3 = THEME.good
-        sub.Text = "starting..."
-    else
-        toggleBtn.Text = "OFF"
-        toggleBtn.BackgroundColor3 = THEME.accentOff
-        accentBar.BackgroundColor3 = THEME.accentOff
-        dot.BackgroundColor3 = THEME.paused
-        stateLabel.Text = "PAUSED"
-        stateLabel.TextColor3 = THEME.paused
-        sub.Text = "Paused · tap ON untuk mulai"
+-- ============ UI ============
+local window = Rayfield:CreateWindow({
+    name = "script auto farm msr by RoizzTzy",
+    subtitle = "v53 · ukuran UI bisa diatur",
+    sidebarLayout = true,
+    configuration = {
+        autoSave = true,
+        autoLoad = true,
+        fileName = "MSR_AutoFarm_RoizzTzy",
+    },
+})
+
+local home = window:CreateTab({ name = "Home", icon = 93364949241311 })
+local stats = window:CreateTab({ name = "Statistik", icon = 85925158736685 })
+local fields = window:CreateTab({ name = "Pengaturan", icon = 100604009889706 })
+
+home:CreateSection({ name = "Farm" })
+home:CreateToggle({
+    name = "Auto Farm NYALA/MATI",
+    value = false,
+    callback = function(enabled)
+        CONFIG.enabled = enabled
+        addLog("Auto farm = " .. tostring(enabled))
+    end,
+})
+home:CreateSlider({
+    name = "Gear Awal",
+    range = { 1, 5 },
+    increment = 1,
+    value = CONFIG.startGear,
+    callback = function(value)
+        CONFIG.startGear = math.floor(value)
+        addLog("Gear awal = " .. CONFIG.startGear)
+    end,
+})
+home:CreateSlider({
+    name = "Batas RPM Shift",
+    range = { 8000, 14000 },
+    increment = 200,
+    value = CONFIG.shiftRPM,
+    suffix = " rpm",
+    callback = function(value)
+        CONFIG.shiftRPM = math.floor(value)
+    end,
+})
+home:CreateButton({
+    name = "Dump MSR_Tune",
+    callback = function()
+        local bike = findMyBike and findMyBike()
+        if not bike then addLog("motor gak ketemu") return end
+        local raw = bike:GetAttribute("MSR_Tune")
+        if type(raw) ~= "string" then addLog("MSR_Tune kosong") return end
+        local ok, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
+        if ok and decoded then
+            for k, v in pairs(decoded) do
+                if type(v) == "table" then
+                    print(k .. "=", table.concat(v, ","))
+                else
+                    print(k .. "=", tostring(v))
+                end
+            end
+            addLog("MSR_Tune dumped ke console")
+        end
+    end,
+})
+
+home:CreateSection({ name = "Tampilan" })
+home:CreateSlider({
+    name = "Ukuran UI (%)",
+    range = { 60, 120 },
+    increment = 5,
+    value = CONFIG.ukuranUI,
+    suffix = " %",
+    callback = function(value)
+        CONFIG.ukuranUI = math.floor(value)
+        if aturUkuranUI then
+            aturUkuranUI(CONFIG.ukuranUI)
+        end
+    end,
+})
+home:CreateDropdown({
+    name = "Mode Performa",
+    options = { "Tinggi", "Sedang", "Rendah", "Sangat Rendah" },
+    value = "Tinggi",
+    callback = function(option)
+        CONFIG.lowPerf = option ~= "Tinggi"
+        if option == "Sangat Rendah" then
+            pcall(function()
+                Lighting.GlobalShadows = false
+                Lighting.FogEnd = 9e9
+                for _, v in ipairs(workspace:GetDescendants()) do
+                    if v:IsA("BasePart") then v.Material = Enum.Material.SmoothPlastic end
+                end
+                settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+            end)
+        elseif option == "Rendah" then
+            pcall(function()
+                Lighting.GlobalShadows = false
+                settings().Rendering.QualityLevel = Enum.QualityLevel.Level03
+            end)
+        elseif option == "Sedang" then
+            pcall(function()
+                Lighting.GlobalShadows = true
+                settings().Rendering.QualityLevel = Enum.QualityLevel.Level06
+            end)
+        else
+            pcall(function()
+                Lighting.GlobalShadows = true
+                settings().Rendering.QualityLevel = Enum.QualityLevel.Level10
+            end)
+        end
+        addLog("Performa: " .. option)
+    end,
+})
+
+stats:CreateSection({ name = "Sesi" })
+local gearStat = stats:CreateStat({ name = "Gear Sekarang", value = 0 })
+local speedStat = stats:CreateStat({ name = "Kecepatan km/jam", value = 0 })
+local tpStat = stats:CreateStat({ name = "Jumlah TP", value = 0 })
+local spawnStat = stats:CreateStat({ name = "Jumlah Spawn", value = 0 })
+
+fields:CreateSection({ name = "Persiapan" })
+fields:CreateToggle({
+    name = "Mode Boost (MSR_SpeedX x 1.4)",
+    value = CONFIG.boostEnabled,
+    callback = function(enabled)
+        CONFIG.boostEnabled = enabled
+        addLog("Boost = " .. tostring(enabled))
+    end,
+})
+fields:CreateInput({
+    name = "ID Motor Default",
+    placeholder = "y15nosrestroe",
+    callback = function(text)
+        if text and text ~= "" then
+            CONFIG.defaultBikeId = text
+            addLog("Motor default = " .. text)
+        end
+    end,
+})
+fields:CreateKeybind({
+    name = "Shift Manual",
+    value = Enum.KeyCode.LeftShift,
+    callback = function()
+        if tryShiftKey then tryShiftKey() end
+    end,
+})
+fields:CreateSection({ name = "Info" })
+fields:CreateButton({
+    name = "Lihat Kredit",
+    callback = function()
+        window:Notify({
+            title = "script auto farm msr by RoizzTzy",
+            content = "v53 · ukuran UI bisa diatur",
+            icon = 125823673784681,
+        })
+    end,
+})
+
+-- ============ UKURAN UI ============
+local function cariScreenRayfield()
+    local roots = { CoreGui, LP:FindFirstChild("PlayerGui") }
+    for _, root in ipairs(roots) do
+        if root then
+            for _, d in ipairs(root:GetChildren()) do
+                if d:IsA("ScreenGui") and d.Name:lower():find("rayfield") then
+                    return d
+                end
+            end
+        end
     end
-    logPanel.Visible = logOpen
-    moreBtn.Text = logOpen and "×" or "⋯"
-end
-
-local function setSub(t) if CONFIG.enabled then sub.Text = t end end
-
-local gasBtn, gasHeld, lastGasPress = nil, false, 0
-local lastGasScan = 0
-local gasBtnLogged = false
-
-local function findButtonByNames(names)
-    local pg = LP:FindFirstChild("PlayerGui")
-    if not pg then return nil end
-    for _, v in ipairs(pg:GetDescendants()) do
-        if v:IsA("GuiButton") and v.Visible then
-            local n = v.Name:lower()
-            for _, match in ipairs(names) do
-                if n:find(match) then return v end
+    for _, root in ipairs(roots) do
+        if root then
+            for _, d in ipairs(root:GetDescendants()) do
+                if d:IsA("ScreenGui") and d.Name:lower():find("rayfield") then
+                    return d
+                end
             end
         end
     end
     return nil
 end
 
-local function scanGasButton()
-    local b = findButtonByNames({"gas", "throttle", "accelerate", "cepat"})
-    if b then
-        if not gasBtnLogged then gasBtnLogged = true addLog("Gas: " .. b.Name) end
-        gasBtn = b
-    end
-    return gasBtn
-end
-
-local function pressGas()
-    if CONFIG.gasMode == "keyboard" or CONFIG.gasMode == "all" then
-        pcall(function() VirtualInputManager:SendKeyEvent(true, "W", false, game) end)
-    end
-    if gasBtn and (CONFIG.gasMode == "mouse" or CONFIG.gasMode == "all") then
-        local pos = gasBtn.AbsolutePosition + gasBtn.AbsoluteSize / 2
-        pcall(function() VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 0) end)
-    end
-end
-
-local function releaseGas()
-    pcall(function() VirtualInputManager:SendKeyEvent(false, "W", false, game) end)
-    if gasBtn then
-        local pos = gasBtn.AbsolutePosition + gasBtn.AbsoluteSize / 2
-        pcall(function() VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 0) end)
-    end
-    gasHeld = false
-end
-
-toggleBtn.MouseButton1Click:Connect(function()
-    CONFIG.enabled = not CONFIG.enabled
-    if CONFIG.enabled then
-        startTime = os.clock()
-        lastTeleportAt = 0
-        lowSpeedSince = 0
-        tpCount = 0
-        posCheckRef = nil
-        ridingSince = 0
-    end
-    updateUI()
-    addLog(CONFIG.enabled and "ON" or "OFF")
-    if not CONFIG.enabled then releaseGas() end
-end)
-
-moreBtn.MouseButton1Click:Connect(function()
-    logOpen = not logOpen
-    updateUI()
-end)
-
-local dragging, dragInput, dragStart, startPos
-card.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        dragging = true
-        dragStart = input.Position
-        startPos = card.Position
-        input.Changed:Connect(function()
-            if input.UserInputState == Enum.UserInputState.End then dragging = false end
-        end)
-    end
-end)
-card.InputChanged:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-        dragInput = input
-    end
-end)
-game:GetService("UserInputService").InputChanged:Connect(function(input)
-    if input == dragInput and dragging then
-        local delta = input.Position - dragStart
-        card.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-        logPanel.Position = UDim2.new(0, card.Position.X.Offset, 0, card.Position.Y.Offset + 90)
-    end
-end)
-
-local BLACKLIST_FIELD = {
-    slope = true, hill = true, ramp = true, road = true, track = true,
-    wall = true, building = true, house = true, bridge = true, mount = true,
-    stair = true, cliff = true, rock = true, mountain = true, sidewalk = true,
-    street = true, curb = true, pavement = true, lane = true,
-}
-
-local function isBlacklistedField(name)
-    local n = name:lower()
-    for k in pairs(BLACKLIST_FIELD) do
-        if n:find(k) then return true end
-    end
-    return false
-end
-
-local function checkFlatness(part)
-    local origin = part.Position + Vector3.new(0, part.Size.Y / 2 + 2, 0)
-    local params = RaycastParams.new()
-    params.FilterType = Enum.RaycastFilterType.Exclude
-    params.FilterDescendantsInstances = {LP.Character}
-
-    local points = {
-        origin,
-        origin + Vector3.new(CONFIG.checkSlopeRadius, 0, 0),
-        origin + Vector3.new(-CONFIG.checkSlopeRadius, 0, 0),
-        origin + Vector3.new(0, 0, CONFIG.checkSlopeRadius),
-        origin + Vector3.new(0, 0, -CONFIG.checkSlopeRadius),
-    }
-
-    local heights = {}
-    for _, p in ipairs(points) do
-        local ray = workspace:Raycast(p, Vector3.new(0, -100, 0), params)
-        if ray and ray.Instance and ray.Instance:IsA("BasePart") then
-            table.insert(heights, ray.Position.Y)
-        else
-            return false
-        end
-    end
-    if #heights < 5 then return false end
-
-    local minH, maxH = heights[1], heights[1]
-    for _, h in ipairs(heights) do
-        if h < minH then minH = h end
-        if h > maxH then maxH = h end
-    end
-    local diff = maxH - minH
-    return diff <= CONFIG.maxSlopeHeightDiff, diff
-end
-
-local function findSafeField()
-    local msrGround = workspace:FindFirstChild("MSR_Ground")
-    if msrGround then
-        local g = msrGround:FindFirstChild("Grass")
-        if g and g:IsA("BasePart") then
-            local ok, diff = checkFlatness(g)
-            if ok then
-                addLog("Flat field (priority): " .. g:GetFullName() .. " diff=" .. string.format("%.1f", diff))
-                return g
-            else
-                addLog("MSR_Ground.Grass ada tapi slope diff=" .. string.format("%.1f", diff or -1))
+local function cariFrameUtama(sg)
+    local kandidat = {}
+    for _, v in ipairs(sg:GetDescendants()) do
+        if v:IsA("Frame") and v.Visible then
+            local p = v.Parent
+            local dekatRoot = false
+            if p == sg then
+                dekatRoot = true
+            elseif p and p:IsA("Frame") and p.Parent == sg then
+                dekatRoot = true
+            elseif p and p:IsA("Folder") then
+                dekatRoot = true
             end
-        end
-    end
-
-    local namedCandidates = {}
-    for _, v in ipairs(workspace:GetDescendants()) do
-        if v:IsA("BasePart") then
-            local n = v.Name:lower()
-            if (n:find("grass") or n:find("field") or n:find("ground") or n:find("flat"))
-                and v.Size.X >= CONFIG.minFieldSize and v.Size.Z >= CONFIG.minFieldSize then
-                table.insert(namedCandidates, v)
-            end
-        end
-    end
-    for _, c in ipairs(namedCandidates) do
-        local ok, diff = checkFlatness(c)
-        if ok then
-            addLog("Flat field: " .. c:GetFullName() .. " diff=" .. string.format("%.1f", diff))
-            return c
-        else
-            addLog("Skip " .. c.Name .. " (slope diff=" .. string.format("%.1f", diff or -1) .. ")")
-        end
-    end
-
-    local candidates = {}
-    for _, v in ipairs(workspace:GetDescendants()) do
-        if v:IsA("BasePart") then
-            local size = v.Size
-            if size.X >= CONFIG.minFieldSize and size.Z >= CONFIG.minFieldSize and size.Y < 15 then
-                if not isBlacklistedField(v.Name) then
-                    local up = v.CFrame.UpVector
-                    if up.Y >= (1 - CONFIG.flatnessTolerance) then
-                        table.insert(candidates, v)
-                    end
+            if dekatRoot then
+                local sz = v.AbsoluteSize
+                if sz.X > 200 and sz.Y > 150 then
+                    table.insert(kandidat, v)
                 end
             end
         end
     end
-    if #candidates == 0 then
-        for _, v in ipairs(workspace:GetDescendants()) do
-            if v:IsA("BasePart") and v.Size.X >= CONFIG.minFieldSize and v.Size.Z >= CONFIG.minFieldSize then
-                table.insert(candidates, v)
-            end
-        end
-    end
-    if #candidates == 0 then
-        addLog("no candidate field found")
-        return nil
-    end
-
-    local scored = {}
-    for _, c in ipairs(candidates) do
-        local n = c.Name:lower()
-        local score = 0
-        if n:find("grass") then score = score + 100 end
-        if n:find("ground") then score = score + 80 end
-        if n:find("field") then score = score + 60 end
-        if n:find("flat") then score = score + 40 end
-        if n:find("base") then score = score + 20 end
-        table.insert(scored, {part = c, score = score, size = c.Size.X * c.Size.Z})
-    end
-    table.sort(scored, function(a, b) return a.score > b.score end)
-
-    for i = 1, math.min(#scored, 10) do
-        local p = scored[i].part
-        local ok, diff = checkFlatness(p)
-        if ok then
-            addLog("Flat field (fallback): " .. p:GetFullName() .. " diff=" .. string.format("%.1f", diff))
-            return p
-        else
-            addLog("Skip " .. p.Name .. " (slope diff=" .. string.format("%.1f", diff or -1) .. ")")
-        end
-    end
-
-    addLog("No flat field found, using best candidate")
-    return scored[1].part
+    table.sort(kandidat, function(a, b)
+        return (a.AbsoluteSize.X * a.AbsoluteSize.Y) > (b.AbsoluteSize.X * b.AbsoluteSize.Y)
+    end)
+    return kandidat[1]
 end
 
-local safeField, safePos = nil, nil
-local function initSafeField()
-    safeField = findSafeField()
-    if safeField then
-        local surfaceY = safeField.Position.Y + safeField.Size.Y / 2
-        safePos = Vector3.new(safeField.Position.X, surfaceY + CONFIG.spawnHeight, safeField.Position.Z)
-        addLog("Safe: " .. safeField:GetFullName())
-        addLog(string.format("SafePos: %.0f,%.0f,%.0f", safePos.X, safePos.Y, safePos.Z))
-        addLog(string.format("FieldSize: %dx%dx%d", safeField.Size.X, safeField.Size.Y, safeField.Size.Z))
+aturUkuranUI = function(persen)
+    local sg = cariScreenRayfield()
+    if not sg then
+        addLog("UI Rayfield belum ketemu")
+        return false
     end
+    local frame = cariFrameUtama(sg)
+    if not frame then
+        addLog("frame utama UI belum ketemu")
+        return false
+    end
+    local skala = frame:FindFirstChildOfClass("UIScale")
+    if not _G.RayfieldDasarSkala then
+        _G.RayfieldDasarSkala = skala and skala.Scale or 1
+    end
+    if not skala then
+        skala = Instance.new("UIScale")
+        skala.Parent = frame
+    end
+    skala.Scale = _G.RayfieldDasarSkala * (persen / 100)
+    return true
 end
 
-local bikeIds = {}
-local listScanned = false
-local function scanBikeList()
-    if listScanned then return end
-    listScanned = true
-    if not MotorSpawnListFolder then return end
-    for _, child in ipairs(MotorSpawnListFolder:GetChildren()) do
-        if child.Name and child.Name ~= "" then table.insert(bikeIds, child.Name) end
-    end
-    addLog("Bikes: " .. #bikeIds .. " -> " .. table.concat(bikeIds, ", "):sub(1, 80))
-end
-
-local function findMyBike()
+-- ============ HELPER ============
+findMyBike = function()
     local char = LP.Character
     local humanoid = char and char:FindFirstChildOfClass("Humanoid")
     local seat = humanoid and humanoid.SeatPart
@@ -538,6 +324,45 @@ local function findMyBike()
     return nil
 end
 
+local function cariTombolNama(names)
+    local pg = LP:FindFirstChild("PlayerGui")
+    if not pg then return nil end
+    for _, v in ipairs(pg:GetDescendants()) do
+        if v:IsA("GuiButton") and v.Visible then
+            local n = v.Name:lower()
+            for _, match in ipairs(names) do
+                if n:find(match) then return v end
+            end
+        end
+    end
+    return nil
+end
+
+local gasBtn, gasHeld, lastGasPress = nil, false, 0
+local lastGasScan = 0
+local function scanGasButton()
+    local b = cariTombolNama({"gas", "throttle", "accelerate", "cepat"})
+    if b then gasBtn = b end
+    return gasBtn
+end
+local function pressGas()
+    if CONFIG.gasMode == "keyboard" or CONFIG.gasMode == "all" then
+        pcall(function() VirtualInputManager:SendKeyEvent(true, "W", false, game) end)
+    end
+    if gasBtn and (CONFIG.gasMode == "mouse" or CONFIG.gasMode == "all") then
+        local pos = gasBtn.AbsolutePosition + gasBtn.AbsoluteSize / 2
+        pcall(function() VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 0) end)
+    end
+end
+local function releaseGas()
+    pcall(function() VirtualInputManager:SendKeyEvent(false, "W", false, game) end)
+    if gasBtn then
+        local pos = gasBtn.AbsolutePosition + gasBtn.AbsoluteSize / 2
+        pcall(function() VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 0) end)
+    end
+    gasHeld = false
+end
+
 local function findGearValue(bike)
     if not bike then return nil end
     local values = bike:FindFirstChild("Values")
@@ -551,21 +376,9 @@ local function findGearValue(bike)
     return nil
 end
 
-local function getBikePivotCF(bike)
-    if not bike then return nil end
-    local ok, cf = pcall(function() return bike:GetPivot() end)
-    if ok and cf then return cf end
-    if bike.PrimaryPart then return bike.PrimaryPart.CFrame end
-    return nil
-end
-
-local lastDespawn = 0
-local lastSpawnAt = 0
+local lastDespawn, lastSpawnAt, spawnCount = 0, 0, 0
 local function despawnBike()
-    if lastSpawnAt > 0 and os.clock() - lastSpawnAt < CONFIG.protectSpawnTime then
-        addLog("skip despawn (baru spawn <5s)")
-        return
-    end
+    if lastSpawnAt > 0 and os.clock() - lastSpawnAt < CONFIG.protectSpawnTime then return end
     if os.clock() - lastDespawn < CONFIG.despawnWait then return end
     lastDespawn = os.clock()
     if MotorSpawnReq then
@@ -579,18 +392,19 @@ local function tryMotorSpawn()
     if os.clock() - lastMotorSpawn < CONFIG.motorSpawnCooldown then return end
     lastMotorSpawn = os.clock()
     lastSpawnAt = os.clock()
-    if not MotorSpawnReq then addLog("Request nil") return end
-    scanBikeList()
+    if not MotorSpawnReq then return end
     local bikeId = CONFIG.defaultBikeId
-    if bikeId == "" and #bikeIds > 0 then bikeId = bikeIds[1] end
+    if bikeId == "" and MotorSpawnListFolder then
+        local first = MotorSpawnListFolder:GetChildren()[1]
+        if first then bikeId = first.Name end
+    end
     pcall(function() MotorSpawnReq:FireServer("spawn", bikeId) end)
+    spawnCount = spawnCount + 1
+    if spawnStat then spawnStat:Set(spawnCount) end
     addLog('spawn "' .. bikeId .. '"')
 end
 
-local lastRide = 0
-local promptLogged = false
-local rideAttempts = 0
-
+local lastRide, promptLogged, rideAttempts = 0, false, 0
 local function isDriverPrompt(p)
     local name = p.Name:lower()
     local act = (p.ActionText or ""):lower()
@@ -599,7 +413,6 @@ local function isDriverPrompt(p)
     if act:find("drive") or act:find("ride as driver") then return true end
     return false
 end
-
 local function findDriverPrompt(bike)
     for _, v in ipairs(bike:GetDescendants()) do
         if v:IsA("ProximityPrompt") and isDriverPrompt(v) then return v end
@@ -624,15 +437,10 @@ local function tryRide()
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     if not humanoid or not hrp then return end
     local bike = findMyBike()
-    if not bike then addLog("no bike") return end
-
-    if lastSpawnAt > 0 and os.clock() - lastSpawnAt < CONFIG.spawnSettleTime then
-        return
-    end
-
+    if not bike then addLog("motor gak ada") return end
+    if lastSpawnAt > 0 and os.clock() - lastSpawnAt < CONFIG.spawnSettleTime then return end
     local driveSeat = bike:FindFirstChild("DriveSeat", true)
-    if not driveSeat then addLog("no DriveSeat") return end
-
+    if not driveSeat then return end
     if bike:GetAttribute("MSR_Fallen") == true then
         addLog("MSR_Fallen -> despawn + spawn")
         despawnBike()
@@ -641,16 +449,11 @@ local function tryRide()
         tryMotorSpawn()
         return
     end
-
     local prompt = findDriverPrompt(bike)
-    if not prompt then
-        rideAttempts = rideAttempts + 1
-        if rideAttempts % 4 == 0 then addLog("no driver prompt (#" .. rideAttempts .. ")") end
-        return
-    end
+    if not prompt then rideAttempts = rideAttempts + 1 return end
     if not promptLogged then
         promptLogged = true
-        addLog("DriverPrompt: " .. prompt:GetFullName() .. " hold=" .. tostring(prompt.HoldDuration))
+        addLog("Prompt nyetir ketemu")
     end
     pcall(function()
         hrp.CFrame = CFrame.new(driveSeat.Position)
@@ -663,17 +466,13 @@ local function tryRide()
     end)
     if MotorSpawnRide then pcall(function() MotorSpawnRide:FireServer() end) end
     rideAttempts = rideAttempts + 1
-
     task.delay(holdDur + CONFIG.holdBuffer + 0.3, function()
-        if humanoid.SeatPart then
-            rideAttempts = 0
-        end
+        if humanoid.SeatPart then rideAttempts = 0 end
     end)
-
     if rideAttempts >= CONFIG.maxRideAttempts then
         rideAttempts = 0
         promptLogged = false
-        addLog("ride stuck " .. CONFIG.maxRideAttempts .. "x -> despawn + spawn")
+        addLog("naik motor macet -> despawn + spawn")
         despawnBike()
         task.wait(CONFIG.despawnWait)
         lastMotorSpawn = 0
@@ -681,76 +480,71 @@ local function tryRide()
     end
 end
 
+-- ============ TELEPORT ============
 local settleUntil = 0
 local landedOnce = false
+local tpRecoveryAttempts = 0
+local pendingTpCheck = nil
+local posCheckRef, posCheckAt = nil, 0
+local lowSpeedSince = 0
 
-local function teleportToSafe()
+teleportToSafe = function()
     local char = LP.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     if not hrp or not safePos then return false end
     releaseGas()
     local bike = findMyBike()
     local yaw = 0
-    local bikeCF = getBikePivotCF(bike)
-    if bikeCF then
-        local look = bikeCF.LookVector
+    if bike and bike.PrimaryPart then
+        local look = bike.PrimaryPart.CFrame.LookVector
         yaw = math.atan2(look.X, look.Z)
     else
         local look = hrp.CFrame.LookVector
         yaw = math.atan2(look.X, look.Z)
     end
     local uprightCF = CFrame.new(safePos) * CFrame.Angles(0, yaw, 0)
-
-    if bike then
-        local ok = pcall(function() bike:PivotTo(uprightCF) end)
-        if not ok then
-            pcall(function()
-                local root = bike.PrimaryPart or bike:FindFirstChildWhichIsA("BasePart", true)
-                if root then
-                    local offset = root.CFrame
-                    for _, part in ipairs(bike:GetDescendants()) do
-                        if part:IsA("BasePart") then
-                            part.CFrame = uprightCF * (offset:ToObjectSpace(part.CFrame))
-                        end
-                    end
-                end
-            end)
-        end
-    end
-
-    if bike then
-        local driveSeat = bike:FindFirstChild("DriveSeat", true)
-        if driveSeat then
-            pcall(function()
-                hrp.CFrame = driveSeat.CFrame + Vector3.new(0, 2, 0)
-                hrp.AssemblyLinearVelocity = Vector3.zero
-                hrp.AssemblyAngularVelocity = Vector3.zero
-            end)
-        else
-            pcall(function()
-                hrp.CFrame = uprightCF
-                hrp.AssemblyLinearVelocity = Vector3.zero
-            end)
-        end
-    end
-
+    if bike then pcall(function() bike:PivotTo(uprightCF) end) end
+    pcall(function() hrp.CFrame = uprightCF end)
+    pcall(function() hrp.AssemblyLinearVelocity = Vector3.zero end)
+    pcall(function() hrp.AssemblyAngularVelocity = Vector3.zero end)
     settleUntil = os.clock() + CONFIG.settleAfterTP
     posCheckRef = nil
     lowSpeedSince = 0
-    addLog(string.format("TP safe target: %.0f,%.0f,%.0f", safePos.X, safePos.Y, safePos.Z))
+    pendingTpCheck = {
+        expected = safePos,
+        at = os.clock() + CONFIG.tpCheckDelay,
+    }
     return true
 end
 
-local lastShift = 0
-local shiftLogged = false
+local function handleTpCheck()
+    if not pendingTpCheck then return end
+    if os.clock() < pendingTpCheck.at then return end
+    local check = pendingTpCheck
+    pendingTpCheck = nil
+    local char = LP.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp or not check.expected then return end
+    local driftY = hrp.Position.Y - check.expected.Y
+    local dxz = Vector3.new(hrp.Position.X - check.expected.X, 0, hrp.Position.Z - check.expected.Z).Magnitude
+    if math.abs(driftY) > CONFIG.tpCheckMaxDriftY or dxz > CONFIG.tpCheckMaxDriftXZ then
+        tpRecoveryAttempts = tpRecoveryAttempts + 1
+        addLog(string.format("TP meleset y=%.1f xz=%.1f percobaan=%d", driftY, dxz, tpRecoveryAttempts))
+        if tpRecoveryAttempts >= CONFIG.maxTpRecoveryAttempts then
+            tpRecoveryAttempts = 0
+            addLog("TP recovery habis -> pakai titik yang sama")
+            return
+        end
+        if safePos then teleportToSafe() end
+    else
+        tpRecoveryAttempts = 0
+    end
+end
 
-local function tryShiftKey()
+local lastShift = 0
+tryShiftKey = function()
     if os.clock() - lastShift < CONFIG.shiftCooldown then return end
     lastShift = os.clock()
-    if not shiftLogged then
-        shiftLogged = true
-        addLog("Shift via " .. CONFIG.shiftKey)
-    end
     pcall(function() VirtualInputManager:SendKeyEvent(true, CONFIG.shiftKey, false, game) end)
     task.delay(0.08, function()
         pcall(function() VirtualInputManager:SendKeyEvent(false, CONFIG.shiftKey, false, game) end)
@@ -760,10 +554,16 @@ end
 local lastForceGear = 0
 local function forceGearOne(bike, gear)
     if not CONFIG.forceGear then return end
-    if gear ~= 0 then return end
+    if gear >= CONFIG.startGear then return end
     if os.clock() - lastForceGear < CONFIG.forceGearRetry then return end
     lastForceGear = os.clock()
-    tryShiftKey()
+    if MeterGear then
+        pcall(function() MeterGear:FireServer(bike, CONFIG.startGear) end)
+    end
+    local shiftsNeeded = CONFIG.startGear - math.floor(gear or 0)
+    for i = 1, math.min(shiftsNeeded, 4) do
+        task.delay(i * 0.15, function() tryShiftKey() end)
+    end
 end
 
 local function readRpSpeedKmh(bike)
@@ -773,28 +573,29 @@ local function readRpSpeedKmh(bike)
     return nil
 end
 
-local lastPos, lastPosCheck, noMoveSince = nil, 0, 0
-local posCheckRef, posCheckAt = nil, 0
 local lastStatus, initDone, startTime = 0, false, 0
-local lastTeleportAt = 0
 local deadSince = 0
 local wasDead = false
 local gearForcedLog = false
-local lowSpeedSince = 0
 local tpCount = 0
 local ridingSince = 0
 
 task.spawn(function()
     task.wait(1.5)
-    initSafeField()
+    safePos = CONFIG.titikTetap
     scanGasButton()
-    scanBikeList()
     initDone = true
     startTime = os.clock()
-    updateUI()
+    addLog("v53 siap. titik tetap dipakai, tap Auto Farm NYALA")
+    task.delay(0.5, function()
+        aturUkuranUI(CONFIG.ukuranUI)
+    end)
+    task.delay(2.0, function()
+        aturUkuranUI(CONFIG.ukuranUI)
+    end)
 end)
 
-RunService.Heartbeat:Connect(function(dt)
+RunService.Heartbeat:Connect(function()
     local ok, err = pcall(function()
         if not CONFIG.enabled then
             releaseGas()
@@ -809,16 +610,17 @@ RunService.Heartbeat:Connect(function(dt)
         local hrp = char and char:FindFirstChild("HumanoidRootPart")
         local humanoid = char and char:FindFirstChildOfClass("Humanoid")
         if not char or not hrp or not humanoid then
-            setSub("no char")
             releaseGas()
             return
         end
+
+        handleTpCheck()
 
         if humanoid.Health <= 0 then
             if not wasDead then
                 wasDead = true
                 deadSince = os.clock()
-                addLog("Mati -> despawn")
+                addLog("mati -> despawn")
                 despawnBike()
             end
             releaseGas()
@@ -829,16 +631,17 @@ RunService.Heartbeat:Connect(function(dt)
             tpCount = 0
             posCheckRef = nil
             ridingSince = 0
+            pendingTpCheck = nil
+            tpRecoveryAttempts = 0
             if os.clock() - deadSince > CONFIG.respawnWait then
                 if char:FindFirstChild("HumanoidRootPart") and humanoid.Health > 0 then
                     wasDead = false
                     deadSince = 0
                     startTime = os.clock()
                     lastMotorSpawn = 0
-                    addLog("Respawned")
+                    addLog("respawn")
                 end
             end
-            setSub("waiting respawn...")
             return
         elseif wasDead then
             wasDead = false
@@ -853,26 +656,23 @@ RunService.Heartbeat:Connect(function(dt)
             lastMotorSpawn = 0
             posCheckRef = nil
             ridingSince = 0
-            addLog("Hidup lagi — spawn baru")
+            pendingTpCheck = nil
+            tpRecoveryAttempts = 0
+            addLog("hidup lagi -> spawn baru")
         end
 
         local onBike = humanoid.SeatPart ~= nil
         if not onBike then
             releaseGas()
-
-            -- FIX: kalau landedOnce=true tapi onBike=false (kluar dari motor)
             if landedOnce then
-                addLog("kluar dari motor -> reset loop")
+                addLog("keluar dari motor -> reset")
                 landedOnce = false
                 lastMotorSpawn = 0
                 ridingSince = 0
             end
-
             ridingSince = ridingSince == 0 and os.clock() or ridingSince
-
-            -- FIX: timeout stuck di "riding motor..."
             if os.clock() - ridingSince > CONFIG.ridingTimeout then
-                addLog("timeout " .. CONFIG.ridingTimeout .. "s riding -> reset")
+                addLog("timeout naik motor -> reset")
                 ridingSince = 0
                 lastMotorSpawn = 0
                 despawnBike()
@@ -880,23 +680,19 @@ RunService.Heartbeat:Connect(function(dt)
                 tryMotorSpawn()
                 return
             end
-
             local bike = findMyBike()
             if not bike then
-                setSub("spawning motor...")
                 tryMotorSpawn()
                 return
             else
-                setSub("riding motor...")
                 tryRide()
                 return
             end
         end
 
         ridingSince = 0
-
         local bike = findMyBike()
-        if not bike then setSub("no bike") return end
+        if not bike then return end
 
         if bike:GetAttribute("MSR_Fallen") == true then
             addLog("MSR_Fallen -> despawn + spawn")
@@ -908,26 +704,28 @@ RunService.Heartbeat:Connect(function(dt)
             return
         end
 
-        if onBike and not landedOnce and safePos then
+        if onBike and not landedOnce then
             landedOnce = true
             task.wait(0.3)
             teleportToSafe()
             return
         end
 
-        local engineOn = bike:GetAttribute("MSR_EngineOn") == true
         local gear = bike:GetAttribute("MSR_Gear") or bike:GetAttribute("Gear") or 0
         local gv = findGearValue(bike)
         if gv then gear = gv.Value end
 
-        if gear == 0 then
+        if gear < CONFIG.startGear then
             forceGearOne(bike, gear)
-            if not gearForcedLog then gearForcedLog = true addLog("Force gear 1") end
-        elseif gear >= 1 then
+            if not gearForcedLog then
+                gearForcedLog = true
+                addLog("paksa gear " .. CONFIG.startGear)
+            end
+        elseif gear >= CONFIG.startGear then
             gearForcedLog = false
         end
 
-        if CONFIG.autoShift and gear >= 1 and gear < CONFIG.targetGear then
+        if CONFIG.autoShift and gear >= CONFIG.startGear and gear < CONFIG.targetGear then
             local rpm = bike:GetAttribute("MSR_Rpm") or bike:GetAttribute("Rpm") or 0
             if rpm >= CONFIG.shiftRPM then tryShiftKey() end
         end
@@ -945,8 +743,7 @@ RunService.Heartbeat:Connect(function(dt)
 
         local vel = hrp.AssemblyLinearVelocity
         local flat = Vector3.new(vel.X, 0, vel.Z)
-        local speed = flat.Magnitude
-        local hrpKmh = speed * 3.6
+        local hrpKmh = flat.Magnitude * 3.6
         local rpKmh = readRpSpeedKmh(bike)
         local kmh = hrpKmh
         if rpKmh and rpKmh < kmh then kmh = rpKmh end
@@ -987,7 +784,7 @@ RunService.Heartbeat:Connect(function(dt)
                     tpCount = tpCount + 1
                     if tpCount > CONFIG.maxTPBeforeDespawn then
                         tpCount = 0
-                        addLog("stuck " .. CONFIG.maxTPBeforeDespawn .. "x -> despawn+spawn")
+                        addLog("macet -> despawn + spawn")
                         releaseGas()
                         despawnBike()
                         task.wait(CONFIG.despawnWait)
@@ -995,8 +792,7 @@ RunService.Heartbeat:Connect(function(dt)
                         landedOnce = false
                         tryMotorSpawn()
                     else
-                        addLog("speed " .. string.format("%.0f", kmh) .. " km/j -> TP #" .. tpCount)
-                        lastTeleportAt = 0
+                        addLog("kecepatan " .. string.format("%.0f", kmh) .. " -> TP #" .. tpCount)
                         teleportToSafe()
                     end
                 end
@@ -1008,13 +804,12 @@ RunService.Heartbeat:Connect(function(dt)
 
         if os.clock() - lastStatus > 0.4 then
             lastStatus = os.clock()
-            setSub(string.format("%.0f km/h · gear %s · %s", kmh, tostring(gear), engineOn and "engine on" or "engine off"))
+            if gearStat then gearStat:Set(gear) end
+            if speedStat then speedStat:Set(math.floor(kmh)) end
+            if tpStat then tpStat:Set(tpCount) end
         end
     end)
-    if not ok then setSub("err: " .. tostring(err):sub(1, 24)) end
 end)
 
-updateUI()
-addLog("script auto farm msr by RoizzTzy siap")
+addLog("v53 loaded. ukuran UI bisa digeser lewat slider.")
 _G.RoizzTzy_AutoFarm = CONFIG
-print("[RoizzTzy] siap")
