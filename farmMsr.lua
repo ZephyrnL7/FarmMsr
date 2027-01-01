@@ -1,7 +1,5 @@
 -- script auto farm msr by RoizzTzy | Delta
--- v63: background ditanam di kode, Tampilan pindah ke Pengaturan, perbaikan minimize.
--- v62: perbaikan Home macet saat slider digeser.
--- v61: tombol gaya Mac, font pixel, background grid 4 kolom x 7 baris (28 frame).
+-- v72: Status Gear dihapus dari Home. Logika gear tetap E dulu lalu MeterGear.
 
 local WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
 
@@ -23,7 +21,6 @@ local CONFIG = {
     ukuranUI = 100,
     spawnHeight = 2.5,
     titikTetap = Vector3.new(-669.05, 3.61, -12523.71),
-    -- urutkan sheet 1, 2, 3, 4 (tiap sheet 28 frame)
     backgroundSheets = {
         "rbxassetid://129950976527795",
         "rbxassetid://113154599496672",
@@ -36,7 +33,6 @@ local CONFIG = {
     backgroundTransparansi = 0.2,
     backgroundLebar = 1024,
     backgroundTinggi = 1008,
-    -- isi link sosmed kamu di sini
     linkDiscord = "https://discord.gg/qPQpNFARf",
     linkTiktok = "https://tiktok.com/@frzvz",
     linkWhatsapp = "",
@@ -57,7 +53,7 @@ local CONFIG = {
     shiftCooldown = 0.3,
     targetGear = 5,
     forceGear = true,
-    forceGearRetry = 0.5,
+    forceGearRetry = 0.35,
     logMax = 100,
     respawnWait = 3,
     motorSpawnCooldown = 3.5,
@@ -68,7 +64,7 @@ local CONFIG = {
     spawnSettleTime = 2.5,
     protectSpawnTime = 5,
     speedX = 1.5,
-    shiftKey = "LeftShift",
+    shiftKey = "E",
     defaultBikeId = "y15nosrestroe",
     ridingTimeout = 8,
 }
@@ -84,10 +80,13 @@ local findMyBike
 local tryShiftKey
 local teleportToSafe
 local aturUkuranUI
+local bacaGear
 
 local lastGearValue = 0
 local lastSpeedValue = 0
 local lastTpValue = 0
+local lastGearSend = 0
+local heartbeatErrorShown = false
 
 local logs = {}
 local function addLog(msg)
@@ -128,7 +127,7 @@ local Window = WindUI:CreateWindow({
     Topbar = { Height = 44, ButtonsType = "Mac" },
 })
 
--- ============ TAB INFO (HALAMAN AWAL) ============
+-- ============ TAB INFO ============
 local Info = Window:Tab({ Title = "Info", Icon = "user", Desc = "halaman awal" })
 
 local avatar = ""
@@ -199,6 +198,14 @@ Home:Toggle({
     Callback = function(state)
         CONFIG.enabled = state
         addLog("Auto farm = " .. tostring(state))
+        if state then
+            local bike = findMyBike()
+            if bike then
+                tryShiftKey()
+                lastGearSend = os.clock()
+                addLog("tekan E saat toggle ON")
+            end
+        end
     end,
 })
 Home:Slider({
@@ -216,6 +223,22 @@ Home:Slider({
     Value = { Min = 8000, Max = 14000, Default = CONFIG.shiftRPM },
     Callback = function(value)
         CONFIG.shiftRPM = math.floor(value)
+    end,
+})
+Home:Button({
+    Title = "Tes Tekan E",
+    Desc = "kirim tombol E sekali",
+    Callback = function()
+        local bike = findMyBike()
+        if not bike then addLog("motor gak ketemu") return end
+        local sebelum = bacaGear(bike)
+        addLog("tes E, sebelum=" .. tostring(sebelum))
+        tryShiftKey()
+        task.delay(0.4, function()
+            local b2 = findMyBike()
+            local sesudah = b2 and bacaGear(b2) or -1
+            addLog("tes E, sesudah=" .. tostring(sesudah))
+        end)
     end,
 })
 Home:Button({
@@ -274,7 +297,7 @@ Pengaturan:Input({
 Pengaturan:Keybind({
     Title = "Shift Manual",
     Desc = "tombol pindah gear manual",
-    Value = "LeftShift",
+    Value = "E",
     Callback = function()
         if tryShiftKey then tryShiftKey() end
     end,
@@ -353,7 +376,7 @@ Pengaturan:Button({
     Title = "Lihat Kredit",
     Desc = "info script",
     Callback = function()
-        notif("auto farm msr by ZephyrnL7", "v63 WindUI")
+        notif("auto farm msr by ZephyrnL7", "v72 WindUI")
     end,
 })
 
@@ -381,7 +404,6 @@ local function pasangBackground()
     wadah.Size = UDim2.new(1, 0, 1, 0)
     wadah.BackgroundTransparency = 1
 
-    -- satu label per sheet supaya tidak kedip waktu ganti sheet
     local labels = {}
     for n, id in ipairs(CONFIG.backgroundSheets) do
         local label = Instance.new("ImageLabel")
@@ -461,6 +483,22 @@ findMyBike = function()
     return nil
 end
 
+bacaGear = function(bike)
+    if not bike then return 0 end
+    local attr = bike:GetAttribute("MSR_Gear")
+    if attr ~= nil then return tonumber(attr) or 0 end
+    local attr2 = bike:GetAttribute("Gear")
+    if attr2 ~= nil then return tonumber(attr2) or 0 end
+    local values = bike:FindFirstChild("Values")
+    if values then
+        local gv = values:FindFirstChild("Gear")
+        if gv and (gv:IsA("IntValue") or gv:IsA("NumberValue")) then
+            return tonumber(gv.Value) or 0
+        end
+    end
+    return 0
+end
+
 local function cariTombolNama(names)
     local pg = LP:FindFirstChild("PlayerGui")
     if not pg then return nil end
@@ -498,19 +536,6 @@ local function releaseGas()
         pcall(function() VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 0) end)
     end
     gasHeld = false
-end
-
-local function findGearValue(bike)
-    if not bike then return nil end
-    local values = bike:FindFirstChild("Values")
-    if values then
-        local gv = values:FindFirstChild("Gear")
-        if gv and (gv:IsA("IntValue") or gv:IsA("NumberValue")) then return gv end
-    end
-    for _, v in ipairs(bike:GetDescendants()) do
-        if (v:IsA("IntValue") or v:IsA("NumberValue")) and v.Name == "Gear" then return v end
-    end
-    return nil
 end
 
 local lastDespawn, lastSpawnAt, spawnCount = 0, 0, 0
@@ -681,24 +706,44 @@ local lastShift = 0
 tryShiftKey = function()
     if os.clock() - lastShift < CONFIG.shiftCooldown then return end
     lastShift = os.clock()
-    pcall(function() VirtualInputManager:SendKeyEvent(true, CONFIG.shiftKey, false, game) end)
-    task.delay(0.08, function()
-        pcall(function() VirtualInputManager:SendKeyEvent(false, CONFIG.shiftKey, false, game) end)
+    pcall(function()
+        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+    end)
+    task.delay(0.06, function()
+        pcall(function()
+            VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+        end)
     end)
 end
 
 local lastForceGear = 0
-local function forceGearOne(bike, gear)
+local function paksaGear(bike, gearSekarang)
     if not CONFIG.forceGear then return end
-    if gear >= CONFIG.startGear then return end
+    if not bike then return end
+    if gearSekarang >= CONFIG.startGear then return end
     if os.clock() - lastForceGear < CONFIG.forceGearRetry then return end
     lastForceGear = os.clock()
-    if MeterGear then
-        pcall(function() MeterGear:FireServer(bike, CONFIG.startGear) end)
+
+    if gearSekarang <= 0 then
+        tryShiftKey()
+        lastGearSend = os.clock()
+        return
     end
-    local shiftsNeeded = CONFIG.startGear - math.floor(gear or 0)
-    for i = 1, math.min(shiftsNeeded, 4) do
-        task.delay(i * 0.15, function() tryShiftKey() end)
+
+    if MeterGear then
+        pcall(function()
+            MeterGear:FireServer(bike, CONFIG.startGear)
+        end)
+        lastGearSend = os.clock()
+    end
+
+    local kurang = CONFIG.startGear - math.floor(gearSekarang or 0)
+    if kurang > 0 then
+        for i = 1, math.min(kurang, 3) do
+            task.delay(i * 0.15, function()
+                tryShiftKey()
+            end)
+        end
     end
 end
 
@@ -722,11 +767,34 @@ task.spawn(function()
     scanGasButton()
     initDone = true
     startTime = os.clock()
-    addLog("v63 WindUI siap")
+    addLog("v72 WindUI siap")
     task.delay(0.5, function()
         aturUkuranUI(CONFIG.ukuranUI)
     end)
     task.delay(0.5, pasangBackground)
+end)
+
+task.spawn(function()
+    while task.wait(0.35) do
+        local ok, err = pcall(function()
+            local bike = findMyBike()
+            local char = LP.Character
+            local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+            local onBike = humanoid and humanoid.SeatPart ~= nil
+            local gear = bike and bacaGear(bike) or -1
+            if CONFIG.enabled and onBike and bike then
+                if gear < CONFIG.startGear then
+                    paksaGear(bike, gear)
+                end
+            end
+        end)
+        if not ok then
+            if not heartbeatErrorShown then
+                heartbeatErrorShown = true
+                addLog("loop gear error: " .. tostring(err))
+            end
+        end
+    end
 end)
 
 RunService.Heartbeat:Connect(function()
@@ -842,27 +910,31 @@ RunService.Heartbeat:Connect(function()
             landedOnce = true
             task.wait(0.3)
             teleportToSafe()
+            task.delay(0.4, function()
+                local b2 = findMyBike()
+                if b2 then paksaGear(b2, bacaGear(b2)) end
+            end)
             return
         end
 
-        local gear = bike:GetAttribute("MSR_Gear") or bike:GetAttribute("Gear") or 0
-        local gv = findGearValue(bike)
-        if gv then gear = gv.Value end
+        local gear = bacaGear(bike)
         lastGearValue = gear
 
         if gear < CONFIG.startGear then
-            forceGearOne(bike, gear)
+            paksaGear(bike, gear)
             if not gearForcedLog then
                 gearForcedLog = true
-                addLog("paksa gear " .. CONFIG.startGear)
+                addLog("paksa gear ke " .. tostring(CONFIG.startGear) .. " dari " .. tostring(gear))
             end
-        elseif gear >= CONFIG.startGear then
+        else
             gearForcedLog = false
         end
 
         if CONFIG.autoShift and gear >= CONFIG.startGear and gear < CONFIG.targetGear then
             local rpm = bike:GetAttribute("MSR_Rpm") or bike:GetAttribute("Rpm") or 0
-            if rpm >= CONFIG.shiftRPM then tryShiftKey() end
+            if rpm >= CONFIG.shiftRPM then
+                tryShiftKey()
+            end
         end
 
         if os.clock() > settleUntil then
@@ -939,7 +1011,11 @@ RunService.Heartbeat:Connect(function()
             end
         end
     end)
+    if not ok and not heartbeatErrorShown then
+        heartbeatErrorShown = true
+        addLog("Heartbeat error: " .. tostring(err))
+    end
 end)
 
-addLog("v63 loaded")
+addLog("v72 loaded")
 _G.RoizzTzy_AutoFarm = CONFIG
