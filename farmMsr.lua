@@ -13,6 +13,39 @@ local MarketplaceService = game:GetService("MarketplaceService")
 local ContentProvider = game:GetService("ContentProvider")
 local LP = Players.LocalPlayer
 
+-- ============ PING ANONIM ============
+local PING_URL = "https://msr-counter.clap3xxxx.workers.dev/ping"
+local COUNT_URL = "https://msr-counter.clap3xxxx.workers.dev/count"
+local ID_FILE = "MSR_InstallId.txt"
+
+local reqFn = request or http_request or (syn and syn.request)
+
+local function ambilInstallId()
+    local ok, id = pcall(function()
+        if isfile and isfile(ID_FILE) then return readfile(ID_FILE) end
+    end)
+    if ok and type(id) == "string" and #id == 36 then return id end
+    local baru = HttpService:GenerateGUID(false)
+    pcall(function()
+        if writefile then writefile(ID_FILE, baru) end
+    end)
+    return baru
+end
+
+local INSTALL_ID = ambilInstallId()
+
+local function kirimPing()
+    if not reqFn then return end
+    pcall(function()
+        reqFn({
+            Url = PING_URL,
+            Method = "POST",
+            Headers = { ["Content-Type"] = "application/json" },
+            Body = HttpService:JSONEncode({ id = INSTALL_ID }),
+        })
+    end)
+end
+
 local CONFIG = {
     enabled = false,
     startGear = 2,
@@ -143,6 +176,37 @@ Info:Paragraph({
 })
 
 local statusServer = Info:Paragraph({ Title = "Status", Desc = "memuat..." })
+
+local jumlahAktif = Info:Paragraph({ Title = "Pengguna aktif", Desc = "memuat..." })
+Info:Paragraph({
+    Title = "Info privasi",
+    Desc = "Script ini mengirim ping anonim (ID acak per perangkat, tanpa nama atau UserId) untuk menghitung pengguna.",
+})
+
+local function ambilJumlah()
+    if not reqFn then return end
+    local ok, hasil = pcall(function()
+        local r = reqFn({ Url = COUNT_URL, Method = "GET" })
+        return HttpService:JSONDecode(r.Body)
+    end)
+    pcall(function()
+        if ok and hasil and hasil.aktif then
+            jumlahAktif:SetDesc("Aktif sekarang: " .. hasil.aktif)
+        else
+            jumlahAktif:SetDesc("gagal memuat")
+        end
+    end)
+end
+
+task.spawn(function()
+    task.wait(2)
+    kirimPing()
+    ambilJumlah()
+    while task.wait(300) do
+        kirimPing()
+        ambilJumlah()
+    end
+end)
 
 do
     local frame, mulai = 0, os.clock()
